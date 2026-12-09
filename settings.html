@@ -10,13 +10,13 @@
             </div>
             <div class="future-observer-row">
                 <label>读取最近 <input id="future-observer-count" type="number" min="1" max="100"> 楼</label>
-                <label>最多读取 <input id="future-observer-maxchars" type="number" min="2000" max="30000" step="1000"> 字符</label>
+                <label>最多读取 <input id="future-observer-maxchars" type="number" min="2000" max="100000" step="1000"> 字符</label>
             </div>
             <div class="future-observer-row">
                 <label><input type="checkbox" id="future-observer-aionly-toggle"> 只读取AI角色的发言（不含我自己发送的消息）</label>
             </div>
             <div class="future-observer-row">
-                <label><input type="checkbox" id="future-observer-stripoptions-toggle"> 忽略每楼里的 &lt;action&gt; 选项区和 &lt;summary&gt; 摘要（不是剧情本身，不让评论者看到）</label>
+                <label><input type="checkbox" id="future-observer-stripoptions-toggle"> 深度清洗非剧情标签（自动剔除 &lt;draft&gt;/&lt;think&gt;/&lt;update&gt;/&lt;action&gt;/&lt;summary&gt;/注释及数据库召回块，只留纯剧情）</label>
             </div>
             <div class="future-observer-row">
                 <label>视角</label>
@@ -97,6 +97,10 @@
             <div class="future-observer-row">
                 <label><input type="checkbox" id="future-observer-worldinfo-toggle"> 包含世界书设定（读取当前关键词命中的世界书内容作为背景参考）</label>
             </div>
+            <div class="future-observer-row">
+                <label><input type="checkbox" id="future-observer-dbsummary-toggle"> 读取数据库纪要（自动抓取 AutoCardUpdater 纪要表/总结表作为前情脉络）</label>
+                <label>最多 <input id="future-observer-dbsummary-maxchars" type="number" min="500" max="20000" step="500"> 字</label>
+            </div>
 
             <div class="future-observer-row">
                 <label><input type="checkbox" id="future-observer-customapi-toggle"> 使用自定义API（不走酒馆主线连接）</label>
@@ -131,6 +135,14 @@
                 </div>
                 <div class="future-observer-row">
                     <label><input type="checkbox" id="future-observer-customapi-antiroute"> 防路由增强：拆分 System/User 结构，注入算力头、随机 Session-ID 与思考锚点</label>
+                </div>
+                <div class="future-observer-row">
+                    <label>防路由思考强度（EFFORT LEVEL）</label>
+                    <select id="future-observer-customapi-effort">
+                        <option value="0.25">低（0.25 · 更快）</option>
+                        <option value="0.45">中（0.45 · 均衡）</option>
+                        <option value="0.75">高（0.75 · 深度思考）</option>
+                    </select>
                 </div>
                 <div class="future-observer-row">
                     <label><input type="checkbox" id="future-observer-customapi-headpad"> 启用头部填充文本（在系统提示前自动追加 ~1.2 万字中性台账，稀释路由权重）</label>

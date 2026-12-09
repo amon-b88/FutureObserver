@@ -48,6 +48,8 @@ const DEFAULT_SETTINGS = Object.freeze({
     theme: 'aurora', // 主题：'aurora' 极光（随时间方向变色）| 'terminal' 复古终端 | 'blueprint' 蓝图 | 'pop' 波普漫画 | 'steam' 蒸汽朋克 | 'ink' 水墨
     fabEnabled: true,
     worldInfoEnabled: true,
+    dbSummaryEnabled: true, // 读取数据库插件（AutoCardUpdater）的纪要表/总结表作为前情脉络
+    dbSummaryMaxChars: 5000, // 数据库纪要最多读取字数
     fabX: null,
     fabY: null,
     popupX: null,
@@ -60,8 +62,9 @@ const DEFAULT_SETTINGS = Object.freeze({
         model: '',
         modelList: [], // 上次从端点获取到的可选模型列表，刷新页面后还在，不用每次重新获取
         extraBody: '', // 附加请求参数（JSON），会合并进每次请求，用来传 temperature / reasoning_effort 之类
-        antiTruncate: true, // 反截断（工具调用通道）：锁定输出工具并实时流式还原
+        antiTruncate: false, // 反截断（工具调用通道）：默认关闭，避免部分中转/轻量模型工具调用返回空正文
         antiRouteHeader: true, // 防路由增强：拆分 System/User + 算力头 + Session-ID + 思考锚点
+        effortLevel: '0.75', // 防路由思考强度：'0.25' | '0.45' | '0.75'
         headPadding: true, // 头部中性台账填充
         userPadding: true, // 用户输入中性台账填充
     }),
@@ -314,19 +317,33 @@ function saveSettings() {
     getContext().saveSettingsDebounced();
 }
 
-// 删掉预设在楼层里附带的非剧情内容：末尾的"待选项"区块（<action>…</action>，里面是 [Opt1:😇] 这种选项）和 <summary> 摘要，
-// 这些是还没被选的备选，不是真正发生的剧情，不应该让观察者去评论。
-function stripOptionBlocks(text) {
+// 深度清洗每楼里的非剧情内容（思维链草稿、角色思考注释、变量更新、骰子计算、行动选项、摘要、数据库召回块等），
+// 只保留纯净剧情正文，让同样的字符额度可以多读好几回合剧情。
+function stripOptionBlocks(text, isUser = false) {
     let t = String(text ?? '');
-    // 1) 完整的 <action>…</action> 区块
-    t = t.replace(/<action>[\s\S]*?<\/action>/gi, '');
-    // 2) 只有开头 <action> 没有结尾（输出被截断的情况）：从 <action> 一直删到末尾
-    t = t.replace(/<action>[\s\S]*$/i, '');
-    // 3) 兜底：没有标签、但还留着 [Opt1:xx] 开头的单独成行的选项
+    // 0) 用户消息：若被数据库插件包裹了 <本轮用户输入>…</本轮用户输入>，直接提取其中的真实输入
+    if (isUser) {
+        const um = t.match(/<本轮用户输入>([\s\S]*?)<\/本轮用户输入>/);
+        if (um) {
+            t = um[1];
+        } else {
+            // 未命中包裹标签时，剔除数据库附加的召回/补充/灵犀/预警/意外块
+            t = t.replace(/<(recall|supplement|soul|cb|chaos)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+        }
+        t = t.replace(/<meta:检定结果>[\s\S]*?<\/meta:检定结果>/gi, '');
+    }
+    // 1) 剔除思维链、变量更新、骰子计算、选项区、摘要等非正文闭合块
+    t = t.replace(/<(draft|think|thinking|thought|dice_calculation|update|UpdateVariable|json_patch|update_analysis|action|summary)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    // 2) 剔除 HTML 注释（如 <!-- charThink: ... --> / <!-- plotThink: ... --> / <!-- jp: ... -->）
+    t = t.replace(/<!--[\s\S]*?-->/g, '');
+    // 3) 只有开头 <action> 没有结尾（输出被截断的情况）：从 <action> 一直删到末尾
+    t = t.replace(/<action\b[^>]*>[\s\S]*$/i, '');
+    // 4) 兜底：没有标签、但还留着 [Opt1:xx] 开头的单独成行的选项
     t = t.replace(/^[ \t]*\[Opt\d+\s*[:：][^\]]*\].*$/gim, '');
-    // 4) 剧情摘要 <summary>…</summary>：不是剧情本身，也不让评论者看到
-    t = t.replace(/<summary>[\s\S]*?<\/summary>/gi, '');
-    t = t.replace(/<\/?summary>/gi, ''); // 只剩单个残留标签时，把标签本身去掉
+    // 5) 清理残留的单个后台标签，同时对 <now_plot> / <scene_time> 去壳留肉
+    t = t.replace(/<\/?(?:now_plot|scene_time|draft|think|thinking|thought|summary|action|update|UpdateVariable)\b[^>]*>/gi, '');
+    // 6) 折叠多余空行
+    t = t.replace(/\n{3,}/g, '\n\n');
     return t.trim();
 }
 
@@ -351,7 +368,7 @@ function getRecentChat() {
             : (m.name || ctx.name2 || '角色');
 
         let text = String(m.mes ?? '').trim();
-        if (settings.stripOptions !== false) text = stripOptionBlocks(text);
+        if (settings.stripOptions !== false) text = stripOptionBlocks(text, !!m.is_user);
         if (!text) continue;
 
         lines.unshift(`【${name}】\n${text}`); // 从后往前收集的，最后要倒回正常的时间顺序
@@ -560,6 +577,81 @@ async function getWorldInfoText() {
         return finalText;
     } catch (error) {
         console.warn('[观察者论坛] 读取世界书失败，本次生成将不携带世界书内容：', error);
+        return '';
+    }
+}
+
+// 读取数据库插件（AutoCardUpdater / shujuku）里的「纪要表 / 总结表」，
+// 从最新条目往前截取，作为前情脉络参考。未安装或未连接时静默返回空字符串。
+async function getDatabaseSummaryText(maxChars) {
+    try {
+        const limit = Math.max(500, Math.min(20000, Number(maxChars) || 5000));
+        let api = null;
+        try {
+            api = window.AutoCardUpdaterAPI || (window.parent && window.parent.AutoCardUpdaterAPI) || null;
+        } catch { /* 跨域读取 parent 失败则忽略 */ }
+        if (!api || typeof api.exportTableAsJson !== 'function') {
+            return '';
+        }
+        try {
+            if (typeof api.refreshDataAndWorldbook === 'function') {
+                await api.refreshDataAndWorldbook();
+            }
+        } catch { /* 刷新失败仍尝试直接导出 */ }
+
+        const raw = api.exportTableAsJson();
+        if (!raw) return '';
+        const tables = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!tables || typeof tables !== 'object') return '';
+
+        const findSheet = (name) => {
+            for (const uid of Object.keys(tables)) {
+                const s = tables[uid];
+                if (s && s.name === name && Array.isArray(s.content) && s.content.length >= 2) {
+                    return s;
+                }
+            }
+            return null;
+        };
+
+        const sheet = findSheet('纪要表') || findSheet('总结表');
+        if (!sheet) return '';
+
+        const headers = Array.isArray(sheet.content[0]) ? sheet.content[0].map(h => String(h ?? '').trim()) : [];
+        const rows = sheet.content.slice(1);
+        const codeIdx = headers.findIndex(h => h === '编码索引' || h === '编码');
+        const titleIdx = headers.findIndex(h => h === '标题' || h === '事件标题');
+        const bodyIdx = headers.findIndex(h => h === '纪要' || h === '总结' || h === '内容' || h === '摘要');
+        if (bodyIdx === -1 && titleIdx === -1) return '';
+
+        const entries = [];
+        for (const row of rows) {
+            if (!Array.isArray(row)) continue;
+            const code = codeIdx !== -1 ? String(row[codeIdx] ?? '').trim() : '';
+            const title = titleIdx !== -1 ? String(row[titleIdx] ?? '').trim() : '';
+            const body = bodyIdx !== -1 ? String(row[bodyIdx] ?? '').trim() : '';
+            if (!body && !title) continue;
+            const prefix = code ? `[${code}] ` : '';
+            const line = title && body ? `${prefix}${title}：${body}` : `${prefix}${body || title}`;
+            entries.push(line);
+        }
+        if (!entries.length) return '';
+
+        // 从最新条目往前收集，控制总字数在 limit 以内，最后恢复时间顺序
+        const picked = [];
+        let total = 0;
+        for (let i = entries.length - 1; i >= 0; i--) {
+            const item = entries[i];
+            if (total + item.length + 1 > limit) {
+                if (!picked.length) picked.unshift(item.slice(-limit));
+                break;
+            }
+            picked.unshift(item);
+            total += item.length + 1;
+        }
+        return picked.join('\n');
+    } catch (error) {
+        console.warn('[观察者论坛] 读取数据库纪要失败，已跳过：', error);
         return '';
     }
 }
@@ -903,6 +995,11 @@ async function buildPrompt(story) {
         ? `\n【世界设定参考】（背景知识，不是新发生的剧情，仅用于帮助理解剧情里的名词和背景）\n${worldInfoText}\n`
         : '';
 
+    const dbSummaryText = settings.dbSummaryEnabled !== false ? await getDatabaseSummaryText(settings.dbSummaryMaxChars) : '';
+    const dbSummaryBlock = dbSummaryText
+        ? `\n【前情脉络参考】（更早发生过的剧情总结，仅用于理解人物关系与前因后果；讨论焦点仍放在下方最新的【剧情片段】上）\n${dbSummaryText}\n`
+        : '';
+
     let castNames = [];
     try {
         const ctx = getContext();
@@ -975,7 +1072,7 @@ ${lengthTable}
     Object.assign(lastPromptMeta, {
         richness: settings.richness, storyChars: story.length, planMin, personaMin, personaMax,
         angles: angles.slice(), voices: voices.slice(), planHeadings: plan.headings,
-        selves, topic, fandom, pollOn, easterEgg: egg.name || '',
+        selves, topic, fandom, pollOn, easterEgg: egg.name || '', dbSummaryChars: dbSummaryText.length,
     });
 
     const tail = planFirst
@@ -1025,7 +1122,7 @@ ${angleText}
 ${voiceText}
 
 ${formatBlock}${egg.text}
-${worldInfoBlock}
+${worldInfoBlock}${dbSummaryBlock}
 【剧情片段】
 ${story}
 
@@ -1037,7 +1134,7 @@ ${tail}`;
 // 模型有没有输出"思考"字段、怎么结束的、构思写了多少、正文写了多少、实际字数和分配表差多少……
 // 表现好和表现差的时候各复制一份发出来对比，就能看出区别在哪。
 // 报告里不含API密钥；默认不含提示词全文和剧情原文（在设置里可以选择包含）。
-const PLUGIN_VERSION = '0.21.0';
+const PLUGIN_VERSION = '0.22.0';
 const DIAG_STORE_KEY = 'future_observer_diag_reports';
 const DIAG_MAX_REPORTS = 6;
 let lastPromptMeta = null; // buildPrompt 每次会把"这次随机抽到了什么"记在这里
@@ -1235,7 +1332,7 @@ function buildDiagnosticReport(info) {
 
     push('【提示词里这次随机抽到的内容】');
     push(`视角：${s.timeDirection}:${s.identity}    讨论话题：${m.topic || '(无)'}    当事人限定：${m.selves ? '是' : '否'}    投票条：${s.pollEnabled ? '开' : '关'}    随机彩蛋：${m.easterEgg || (s.easterEggEnabled !== false ? '未触发(8%)' : '已关闭')}`);
-    push(`剧情原文字数：${m.storyChars ?? '?'}    构思最少字数要求：${m.planMin ?? '?'}    评论者人数要求：${m.personaMin ?? '?'}～${m.personaMax ?? '?'}`);
+    push(`剧情原文字数：${m.storyChars ?? '?'}    数据库纪要字数：${m.dbSummaryChars ?? 0}    构思最少字数要求：${m.planMin ?? '?'}    评论者人数要求：${m.personaMin ?? '?'}～${m.personaMax ?? '?'}`);
     if (m.angles) push(`讨论焦点：\n${m.angles.map((a, i) => `  ${i + 1}. ${a}`).join('\n')}`);
     if (m.voices) push(`语言风格：${m.voices.join('；')}`);
     if (m.mode === 'forum') {
@@ -1465,7 +1562,7 @@ function unwrapPossibleToolText(rawText) {
 // 构造自定义 API 的 messages 数组：支持拆分 System/User、算力头、中性台账填充、工具交付声明
 function buildCustomApiMessages(prompt, apiConfig) {
     const antiRoute = apiConfig.antiRouteHeader !== false;
-    const antiTruncate = apiConfig.antiTruncate !== false;
+    const antiTruncate = !!apiConfig.antiTruncate;
     const headPad = apiConfig.headPadding !== false;
     const userPad = apiConfig.userPadding !== false;
 
@@ -1473,9 +1570,12 @@ function buildCustomApiMessages(prompt, apiConfig) {
         return [{ role: 'user', content: prompt }];
     }
 
-    const wiIdx = prompt.indexOf('【世界设定参考】');
-    const storyIdx = prompt.indexOf('【剧情片段】');
-    const splitIdx = (wiIdx >= 0 && (storyIdx < 0 || wiIdx < storyIdx)) ? wiIdx : storyIdx;
+    const splitCandidates = [
+        prompt.indexOf('【世界设定参考】'),
+        prompt.indexOf('【前情脉络参考】'),
+        prompt.indexOf('【剧情片段】'),
+    ].filter(i => i >= 0);
+    const splitIdx = splitCandidates.length ? Math.min(...splitCandidates) : -1;
 
     let sysText = splitIdx > 0 ? prompt.slice(0, splitIdx).trim() : '';
     let userText = splitIdx > 0 ? prompt.slice(splitIdx).trim() : prompt;
@@ -1497,7 +1597,8 @@ function buildCustomApiMessages(prompt, apiConfig) {
 
     const sysBlocks = [];
     if (antiRoute) {
-        sysBlocks.push(`SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.75.\n[Session-ID: ${genSessionSaltHex()}]`);
+        const effortVal = ['0.25', '0.45', '0.75'].includes(String(apiConfig.effortLevel)) ? String(apiConfig.effortLevel) : '0.75';
+        sysBlocks.push(`SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: ${effortVal}.\n[Session-ID: ${genSessionSaltHex()}]`);
     }
     if (headPad) {
         const rawHead = buildNeutralPadding('system', 12000);
@@ -1561,7 +1662,7 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
     }
 
     const wantStream = typeof opts.onChunk === 'function';
-    const useToolTransport = apiConfig.antiTruncate !== false;
+    const useToolTransport = !!apiConfig.antiTruncate;
 
     // 附加请求参数：用户在设置里填的一段 JSON，原样合并进请求（messages 和 stream 不允许被覆盖）
     let extra = {};
@@ -1703,6 +1804,7 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
     let plainAcc = '';
     let toolArgsAcc = '';
     let lastEmitted = '';
+    let streamError = '';
 
     const emitProgress = (text) => {
         if (!text || text === lastEmitted) return;
@@ -1728,6 +1830,12 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
         if (!payload || payload === '[DONE]') return;
         try {
             const j = JSON.parse(payload);
+            if (j?.error) {
+                streamError = typeof j.error === 'string'
+                    ? j.error
+                    : (j.error.message || JSON.stringify(j.error)).slice(0, 300);
+                return;
+            }
             const choice = j?.choices?.[0];
             const d = choice?.delta;
             if (mt) {
@@ -1837,6 +1945,12 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
         if (finalText) mt.timeline.push([mt.tEnd, finalText.length]);
     }
     if (!finalText) {
+        if (streamError) {
+            throw new Error(`自定义API流式返回错误：${streamError}`);
+        }
+        if (mt && mt.reasoningChars > 0) {
+            throw new Error(`模型思考了 ${mt.reasoningChars} 字但未输出正文（可能是工具调用通道不兼容或输出长度不足，建议关闭“反截断”或调大最大输出长度）`);
+        }
         throw new Error('自定义API返回内容为空，或者返回格式不是标准的 OpenAI 兼容格式');
     }
     return finalText;
@@ -2819,6 +2933,7 @@ function buildInfoSummary(info) {
         if (pl !== null) parts.push(`构思 ${pl} 字`);
     }
     if (x?.finishReason) parts.push(`结束：${x.finishReason}`);
+    if (m.dbSummaryChars) parts.push(`🗂 纪要 ${m.dbSummaryChars} 字`);
 
 
     const buffered = !!(x && x.chunks > 0 && x.tEnd != null && x.tFirstChunk != null && (x.tEnd - x.tFirstChunk) < 800 && x.contentChars > 800);
@@ -3179,6 +3294,8 @@ function syncControlsFromSettings() {
     $('#future-observer-maxchars').val(settings.maxChars);
     $('#future-observer-fab-toggle').prop('checked', settings.fabEnabled !== false);
     $('#future-observer-worldinfo-toggle').prop('checked', settings.worldInfoEnabled !== false);
+    $('#future-observer-dbsummary-toggle').prop('checked', settings.dbSummaryEnabled !== false);
+    $('#future-observer-dbsummary-maxchars').val(Number(settings.dbSummaryMaxChars) || 5000);
     $('.future-observer-theme-select').val(THEME_NAMES.includes(settings.theme) ? settings.theme : 'aurora');
     $('#future-observer-diag-fullprompt').prop('checked', !!settings.diagFullPrompt);
     refreshDiagUI();
@@ -3221,8 +3338,10 @@ function syncControlsFromSettings() {
     $('#future-observer-customapi-key').val(settings.customApi?.apiKey || '');
     $('#future-observer-customapi-model').val(settings.customApi?.model || '');
     $('#future-observer-customapi-extra').val(settings.customApi?.extraBody || '');
-    $('#future-observer-customapi-antitruncate').prop('checked', settings.customApi?.antiTruncate !== false);
+    $('#future-observer-customapi-antitruncate').prop('checked', !!settings.customApi?.antiTruncate);
     $('#future-observer-customapi-antiroute').prop('checked', settings.customApi?.antiRouteHeader !== false);
+    const effortVal = ['0.25', '0.45', '0.75'].includes(String(settings.customApi?.effortLevel)) ? String(settings.customApi.effortLevel) : '0.75';
+    $('#future-observer-customapi-effort').val(effortVal);
     $('#future-observer-customapi-headpad').prop('checked', settings.customApi?.headPadding !== false);
     $('#future-observer-customapi-userpad').prop('checked', settings.customApi?.userPadding !== false);
     renderCustomApiModelSelect();
@@ -3559,7 +3678,7 @@ function bindSharedControls() {
 
     $('#future-observer-maxchars').off('change').on('change', function () {
         const settings = getSettings();
-        settings.maxChars = Math.max(2000, Math.min(30000, Number($(this).val()) || 14000));
+        settings.maxChars = Math.max(2000, Math.min(100000, Number($(this).val()) || 14000));
         $(this).val(settings.maxChars);
         saveSettings();
     });
@@ -3574,6 +3693,19 @@ function bindSharedControls() {
     $('#future-observer-worldinfo-toggle').off('change').on('change', function () {
         const settings = getSettings();
         settings.worldInfoEnabled = $(this).is(':checked');
+        saveSettings();
+    });
+
+    $('#future-observer-dbsummary-toggle').off('change').on('change', function () {
+        const settings = getSettings();
+        settings.dbSummaryEnabled = $(this).is(':checked');
+        saveSettings();
+    });
+
+    $('#future-observer-dbsummary-maxchars').off('change').on('change', function () {
+        const settings = getSettings();
+        settings.dbSummaryMaxChars = Math.max(500, Math.min(20000, Math.floor(Number($(this).val()) || 5000)));
+        $(this).val(settings.dbSummaryMaxChars);
         saveSettings();
     });
 
@@ -3630,6 +3762,13 @@ function bindSharedControls() {
     $('#future-observer-customapi-antiroute').off('change').on('change', function () {
         const settings = getSettings();
         settings.customApi.antiRouteHeader = $(this).is(':checked');
+        saveSettings();
+    });
+
+    $('#future-observer-customapi-effort').off('change').on('change', function () {
+        const settings = getSettings();
+        const v = String($(this).val());
+        settings.customApi.effortLevel = ['0.25', '0.45', '0.75'].includes(v) ? v : '0.75';
         saveSettings();
     });
 
