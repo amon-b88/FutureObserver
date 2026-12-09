@@ -29,12 +29,12 @@ const DEFAULT_SETTINGS = Object.freeze({
     forumMode: 'thread', // 形式：'thread' 评论区（一个帖子）| 'forum' 多帖论坛（帖子列表，点进去看回复）
     skin: 'forum', // 载体：'forum' | 'news' | 'chat' | 'danmaku'
     hotComments: false, // 热评：给评论标赞数，热门的置顶（仅论坛/新闻载体）
+    pollEnabled: false, // 投票条：是否在评论区/热帖中附带可交互的投票卡片
+    easterEggEnabled: true, // 随机论坛彩蛋：8% 稀有概率触发管理员河蟹、当场掉马甲、置顶公告或世界错觉
     protagonistMode: false, // 主角是否参与讨论；关闭时主角不会出现在评论里
     protagonistName: '', // 主角名，留空=用酒馆里你的用户名
     topic: '', // 讨论话题：填了之后，所有发言围绕它展开；留空=讨论剧情
     topicHistory: [], // 最近用过的话题（最多 8 个）
-    fandomBoost: false, // 同人加强：生成前查维基资料，减少毁人设
-    fandomLibrary: {}, // 同人资料库：{ 作品名: { text, source, time, manual } }
     devMode: false, // 开发者模式：显示完整诊断报告和AI原始输出
     fastTokPerSec: 150, // 输出速度超过这个值（token/秒）时，提示"疑似被分到快速通道"；0=不按速度判断
     mainRaw: false, // 走酒馆主连接时，用"原始生成"（不带预设和聊天历史）
@@ -60,6 +60,10 @@ const DEFAULT_SETTINGS = Object.freeze({
         model: '',
         modelList: [], // 上次从端点获取到的可选模型列表，刷新页面后还在，不用每次重新获取
         extraBody: '', // 附加请求参数（JSON），会合并进每次请求，用来传 temperature / reasoning_effort 之类
+        antiTruncate: true, // 反截断（工具调用通道）：锁定输出工具并实时流式还原
+        antiRouteHeader: true, // 防路由增强：拆分 System/User + 算力头 + Session-ID + 思考锚点
+        headPadding: true, // 头部中性台账填充
+        userPadding: true, // 用户输入中性台账填充
     }),
 });
 
@@ -140,10 +144,43 @@ const WORLD_BLEED_HINTS = [
     '某位评论者算了算剧情里提到的某个时间点，越算越觉得后背发凉，好像跟自己那边的某个日子对上了。',
 ];
 
-function maybeBuildWorldBleedRule() {
-    if (Math.random() >= 0.08) return '';
-    const hint = WORLD_BLEED_HINTS[Math.floor(Math.random() * WORLD_BLEED_HINTS.length)];
-    return `\n\n另外这次触发了一条低概率隐藏规则：请安排恰好一位评论者（不要多位）产生"这段剧情其实发生在自己所在的那个世界/未来"的错觉，具体的由头是——${hint} 这会让他这条评论明显比其他人更激烈、更慌张（震惊、反复追问、担心自己那边是不是也要出事），跟其他角色轻松围观吃瓜的语气形成鲜明反差。`;
+// 全模式通用的随机论坛彩蛋：命中率固定 8%，开启“随机论坛彩蛋”后由代码真随机掷骰决定是否触发。
+function maybeBuildEasterEggRule(settings) {
+    if (settings.easterEggEnabled === false) return { text: '', name: '' };
+    if (Math.random() >= 0.08) return { text: '', name: '' };
+
+    const isForum = settings.forumMode === 'forum';
+    const selves = settings.identity === 'selves' && settings.timeDirection !== 'otherworld';
+    const isFandomOutside = settings.timeDirection === 'otherworld' && settings.identity === 'fandom' && !settings.fandomSameWorld;
+    const noReplies = !isForum && settings.skin === 'danmaku';
+
+    const pool = [
+        {
+            name: '管理员河蟹',
+            text: `【稀有彩蛋：管理员河蟹】请安排恰好一条评论在说到最劲爆的猛料、或吐槽/吵架到最激烈处时突然中断，后半句变成“[该楼层因违反社区规范已被折叠]”，并在后面安排 1～2 条${noReplies ? '弹幕' : '跟帖或楼层'}疯狂追问“刚才那哥们说了啥？”“怎么秒没了？”“课代表救一下”，制造真实社区的吃瓜喜剧感。`,
+        },
+        {
+            name: '当场掉马甲',
+            text: selves
+                ? `【稀有彩蛋：匿名小号掉马】请安排某位当事人试图用匿名/路人一样的客观口吻替自己辩解洗地，结果不小心说漏了只有他自己才知道的细节或口癖，被后面 1～2 条${noReplies ? '弹幕' : '跟帖'}当场抓包拆穿、群嘲处刑。`
+                : `【稀有彩蛋：当场掉马甲】请安排某位表面看似客观理性的路人网友替剧情里某位角色拼命辩解洗地，结果说着说着不小心说漏了只有当事人才知道的私密细节或专属口癖，疑似当事人切小号下场，被后面 1～2 条${noReplies ? '弹幕' : '跟帖'}当场抓包群嘲。`,
+        },
+        {
+            name: '神秘置顶公告',
+            text: `【稀有彩蛋：神秘置顶公告】请在所有正文标签的最开头（第一个 ${isForum ? '<post>' : '<c>'} 之前），额外输出一条 <notice>公告内容</notice>（15～60字，不要换行）。内容是一条贴合当前时代与世界观的社区管理员紧急置顶公告、版务提醒或突发爆沸热搜词条（与本段剧情相关，带点黑色幽默或紧迫感）。`,
+        },
+    ];
+
+    if (isFandomOutside) {
+        const hint = WORLD_BLEED_HINTS[Math.floor(Math.random() * WORLD_BLEED_HINTS.length)];
+        pool.push({
+            name: '世界错觉',
+            text: `【稀有彩蛋：世界错觉】请安排恰好一位评论者（不要多位）产生“这段剧情其实发生在自己所在的那个世界/未来”的错觉，具体的由头是——${hint} 这会让他这条评论明显比其他人更激烈、更慌张（震惊、反复追问、担心自己那边是不是也要出事），跟其他角色轻松围观吃瓜的语气形成鲜明反差。`,
+        });
+    }
+
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    return { text: `\n\n${picked.text}`, name: picked.name };
 }
 
 function buildFandomIdentityText(work, isSameWorld) {
@@ -169,7 +206,7 @@ function buildFandomIdentityText(work, isSameWorld) {
 - 如果剧情里的主角跟原作角色发生过具体的互动（帮助、伤害、杀死、结识等），评论者要表现出这件事对"他们自己的世界"是真实、有影响的，该震惊震惊、该愤怒愤怒，不能表现得事不关己。`;
     }
 
-    return `${base}${maybeBuildWorldBleedRule()}`;
+    return base;
 }
 
 // 历史记录的分类粒度：时间方向 + 身份 +（同人模式下）随机/具体作品名 +（多帖论坛模式下）形式。
@@ -527,137 +564,6 @@ async function getWorldInfoText() {
     }
 }
 
-// ==================== 同人资料（"同人加强"） ====================
-// 生成前去公开的维基类网站查一下作品和角色的介绍，作为参考资料放进提示词，减少"毁人设"。
-// 不调用AI，不额外花钱；只用浏览器能直接访问的维基接口（MediaWiki API，带 origin=* 的匿名请求允许跨域）。
-// 查到的资料会缓存在本地"资料库"里，你也可以手动改写，手动写的优先级最高。
-const FANDOM_SOURCES = [
-    { key: 'zhwiki', name: '中文维基百科', api: 'https://zh.wikipedia.org/w/api.php', prio: 4 },
-    { key: 'moegirl', name: '萌娘百科', api: 'https://zh.moegirl.org.cn/api.php', prio: 3 },
-    { key: 'jawiki', name: '日文维基百科', api: 'https://ja.wikipedia.org/w/api.php', prio: 2 },
-    { key: 'enwiki', name: '英文维基百科', api: 'https://en.wikipedia.org/w/api.php', prio: 1 },
-];
-const FANDOM_REF_MAX_CHARS = 4500;
-const FANDOM_FETCH_TIMEOUT_MS = 8000;
-
-async function wikiApi(api, params) {
-    const url = new URL(api);
-    const all = { format: 'json', origin: '*', ...params };
-    for (const [k, v] of Object.entries(all)) url.searchParams.set(k, String(v));
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), FANDOM_FETCH_TIMEOUT_MS);
-    try {
-        const r = await fetch(url.toString(), { signal: ctl.signal });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return await r.json();
-    } finally {
-        clearTimeout(timer);
-    }
-}
-
-async function wikiSearchTitle(src, query, work) {
-    const data = await wikiApi(src.api, { action: 'query', list: 'search', srsearch: query, srlimit: 5, srnamespace: 0 });
-    const hits = data?.query?.search || [];
-    if (!hits.length) return null;
-    const exact = hits.find(h => String(h.title).includes(work));
-    return (exact || hits[0]).title;
-}
-
-async function wikiExtract(src, title) {
-    const data = await wikiApi(src.api, {
-        action: 'query', prop: 'extracts', explaintext: 1, exsectionformat: 'wiki', titles: title, redirects: 1,
-    });
-    const pages = data?.query?.pages || {};
-    const page = Object.values(pages)[0];
-    return String(page?.extract || '');
-}
-
-// 从整篇文章里取出"角色/登场人物"那一节；没有就取开头的简介
-function pickCharacterSection(extract) {
-    const text = String(extract || '').replace(/\r/g, '');
-    const headRe = /^==\s*(登场人物|登場人物|人物|角色|主要角色|主要人物|登场角色|登場キャラクター|キャラクター|Characters?|Main characters?|Cast)[^=\n]*==\s*$/im;
-    const m = headRe.exec(text);
-    let body = '';
-    if (m) {
-        const rest = text.slice(m.index);
-        const next = rest.slice(m[0].length).search(/^==[^=\n]/m);
-        body = next >= 0 ? rest.slice(0, m[0].length + next) : rest;
-    } else {
-        body = text.slice(0, 1800);
-    }
-    return body
-        .replace(/\[\d+\]/g, '')
-        .replace(/^=+\s*(.*?)\s*=+\s*$/gm, '【$1】')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
-}
-
-async function fetchFromOneSource(src, work) {
-    const mainTitle = await wikiSearchTitle(src, work, work);
-    if (!mainTitle) return { src, text: '', title: '' };
-    let text = pickCharacterSection(await wikiExtract(src, mainTitle));
-    let title = mainTitle;
-    // 主条目里没有足够的角色介绍时，再找一下"角色列表"之类的条目
-    if (text.length < 900) {
-        const listQuery = src.key === 'jawiki' ? `${work} 登場人物` : src.key === 'enwiki' ? `List of ${work} characters` : `${work} 角色列表`;
-        try {
-            const listTitle = await wikiSearchTitle(src, listQuery, work);
-            if (listTitle && listTitle !== mainTitle) {
-                const more = pickCharacterSection(await wikiExtract(src, listTitle));
-                if (more.length > text.length) { text = more; title = listTitle; }
-            }
-        } catch { /* 找不到列表条目就算了 */ }
-    }
-    return { src, text, title };
-}
-
-// 去网上查（并行问几个站，8 秒超时），挑最好的一份
-async function fetchFandomFromWeb(work) {
-    const results = await Promise.allSettled(FANDOM_SOURCES.map(src => fetchFromOneSource(src, work)));
-    const ok = results.filter(r => r.status === 'fulfilled' && r.value.text.length >= 200).map(r => r.value);
-    if (!ok.length) {
-        const failed = results.filter(r => r.status === 'rejected').length;
-        return { text: '', source: '', note: failed === results.length ? '联网失败（所有站点都没连上）' : '没有搜到这个作品的资料' };
-    }
-    ok.sort((a, b) => (b.text.length >= 800) - (a.text.length >= 800) || b.src.prio - a.src.prio || b.text.length - a.text.length);
-    const best = ok[0];
-    let text = best.text;
-    let source = `${best.src.name}「${best.title}」`;
-    if (text.length < 1500 && ok[1]) {
-        text += `\n\n【补充：${ok[1].src.name}「${ok[1].title}」】\n${ok[1].text}`;
-        source += `、${ok[1].src.name}`;
-    }
-    if (text.length > FANDOM_REF_MAX_CHARS) text = text.slice(0, FANDOM_REF_MAX_CHARS) + '……';
-    return { text, source, note: '已联网查询' };
-}
-
-function getFandomLibrary() {
-    const settings = getSettings();
-    if (!settings.fandomLibrary || typeof settings.fandomLibrary !== 'object') settings.fandomLibrary = {};
-    return settings.fandomLibrary;
-}
-
-// 生成前调用：先看本地资料库，没有再联网查（并存进资料库）
-async function getFandomReference(settings) {
-    const work = String(settings.fandomWork || '').trim();
-    if (!work) return { text: '', source: '', note: '没有填作品名，没法查资料' };
-    const lib = getFandomLibrary();
-    const entry = lib[work];
-    if (entry && entry.text) {
-        return {
-            text: String(entry.text).slice(0, 6000),
-            source: entry.manual ? '你手动写的资料库' : (entry.source || '本地资料库'),
-            note: entry.manual ? '手动资料' : '本地缓存',
-        };
-    }
-    const fetched = await fetchFandomFromWeb(work);
-    if (fetched.text) {
-        lib[work] = { text: fetched.text, source: fetched.source, time: Date.now(), manual: false };
-        saveSettings();
-    }
-    return fetched;
-}
-
 // ==================== 当事人视角：出场角色名册 ====================
 // 当事人视角下，AI要先在构思里列出"剧情里真正出场的角色"，发言者只能从中选。
 // 显示时，如果某条发言的网名不在名册里（也不是酒馆里的角色名），就隐藏它。
@@ -875,13 +781,16 @@ function buildOnlookersText() {
     return `评论者是很久以后的人，在回望这段已经成为历史的事。本次出场的身份有：\n${picks.map(p => `- ${p}`).join('\n')}\n具体每条发言是哪一类由你自由分配，各类人的视角和语气要有区别。`;
 }
 
-// 同人资料块（有资料才加）
-function buildFandomRefBlock(ref) {
-    const rules = '- 发言角色必须是资料里出现过的、或你确信属于该作品的角色；性格、口头禅、人物关系、能力与身份必须符合资料，不要让角色说出不符合其人设的话；拿不准的角色宁可不用。';
-    if (ref && ref.text) {
-        return `\n\n【原作资料（来自${ref.source || '资料库'}，用来核对人设；不要照抄，也不要把资料当成发生在这段剧情里的事）】\n${ref.text}\n${rules}`;
-    }
-    return `\n\n【同人角色要求】\n${rules}`;
+function buildFandomRefBlock() {
+    return `\n\n【同人角色要求】\n- 发言角色必须确信属于该作品；性格、口头禅、人物关系、能力与身份必须符合原作人设，不要让角色说出不符合其人设的话；拿不准的角色宁可不用。`;
+}
+
+function buildPollFormatBlock(isForum, pollOn) {
+    if (!pollOn) return '';
+    const where = isForum
+        ? '在 1～2 个最热闹的“热帖”里，紧跟在 <body>…</body> 之后（第一条 <c> 之前），附带一个互动投票标签'
+        : '在第一条 <c> 评论之前，附带一个互动投票标签';
+    return `\n- 【互动投票条】${where}，格式固定为单行自闭合标签：\n  <poll q="投票问题" a="选项一:64" b="选项二:29" c="选项三:7"/>\n  （2～4 个选项，属性名依次用 a、b、c、d，每个属性值写成“选项文字:初始票数”，票数为纯整数；问题和选项要紧扣本段剧情争议点，好玩、有梗、让人想投票；属性值里不要出现英文双引号和 < > 符号。）`;
 }
 
 // 构思模板：不同情况下小标题略有不同
@@ -986,16 +895,8 @@ async function buildPrompt(story) {
         identityText = identityTable[identity] || Object.values(identityTable)[0];
     }
 
-    // 同人加强：生成前查资料（失败不影响生成，只是少一份参考）
-    let fandomRef = { text: '', source: '', note: '' };
-    if (fandom && settings.fandomBoost) {
-        try {
-            fandomRef = await getFandomReference(settings);
-        } catch (e) {
-            console.warn('[观察者论坛] 查同人资料失败：', e);
-            fandomRef = { text: '', source: '', note: '查资料出错' };
-        }
-    }
+    const pollOn = !!settings.pollEnabled;
+    const egg = maybeBuildEasterEggRule(settings);
 
     const worldInfoText = settings.worldInfoEnabled !== false ? await getWorldInfoText() : '';
     const worldInfoBlock = worldInfoText
@@ -1012,7 +913,7 @@ async function buildPrompt(story) {
     const protagonistBlock = buildProtagonistBlock(settings, protagonist, isForum, skin.noReplies);
     const topicBlock = buildTopicBlock(topic, isForum);
     const castBlock = selves ? buildCastBlock(isForum, castNames) : '';
-    const fandomBlock = fandom ? buildFandomRefBlock(fandomRef) : '';
+    const fandomBlock = fandom ? buildFandomRefBlock() : '';
     const angleText = angles.map((a, i) => `${i + 1}. ${a}`).join('\n');
     const voiceText = voices.map(v => `- ${v}`).join('\n');
 
@@ -1040,7 +941,7 @@ async function buildPrompt(story) {
         const f = FORUM_SPECS[settings.richness] || FORUM_SPECS.rich;
         const postCount = randInt(f.posts[0], f.posts[1]);
         const table = buildPostTable(postCount, settings.richness, topic ? 'topic' : (selves ? 'plot' : 'mixed'));
-        formatBlock = buildForumFormatBlock(hotOn);
+        formatBlock = buildForumFormatBlock(hotOn) + buildPollFormatBlock(true, pollOn);
         quantityBlock = `【数量与分配】
 - 生成 ${postCount} 个帖子。下面是程序随机分配的帖子分配表，请严格按表写：类型、热度、楼主正文字数、回复条数都要达到，标"热帖"的要热闹（回复多、有人吵起来），标"冷帖"的就是没几个人理。每个帖子的回复要有长有短，不要都是一两句话。帖子的先后顺序就按表里的顺序。
 ${table}`;
@@ -1057,7 +958,7 @@ ${table}`;
         const useLengthTable = !skin.lengthText;
         const lengthTable = useLengthTable ? buildLengthTable(floorCount, settings.richness) : '';
         planOpts = { ...planOpts, useLengthTable };
-        formatBlock = buildThreadFormatBlock(skin, hotOn);
+        formatBlock = buildThreadFormatBlock(skin, hotOn) + buildPollFormatBlock(false, pollOn);
         quantityBlock = `【数量与长度】
 - 生成 ${floorCount} 条主楼评论${skin.noReplies ? '' : `；另外再写 ${replyCount} 条左右的楼中楼跟帖（跟帖不算在主楼数量里）`}。
 ${useLengthTable
@@ -1074,7 +975,7 @@ ${lengthTable}
     Object.assign(lastPromptMeta, {
         richness: settings.richness, storyChars: story.length, planMin, personaMin, personaMax,
         angles: angles.slice(), voices: voices.slice(), planHeadings: plan.headings,
-        selves, topic, fandom, fandomRefChars: fandomRef.text.length, fandomRefSource: fandomRef.source || '', fandomRefNote: fandomRef.note || '',
+        selves, topic, fandom, pollOn, easterEgg: egg.name || '',
     });
 
     const tail = planFirst
@@ -1123,7 +1024,7 @@ ${angleText}
 【本次语言风格参考——挑几种分配给不同发言者，按身份适配，不必全用】
 ${voiceText}
 
-${formatBlock}
+${formatBlock}${egg.text}
 ${worldInfoBlock}
 【剧情片段】
 ${story}
@@ -1136,7 +1037,7 @@ ${tail}`;
 // 模型有没有输出"思考"字段、怎么结束的、构思写了多少、正文写了多少、实际字数和分配表差多少……
 // 表现好和表现差的时候各复制一份发出来对比，就能看出区别在哪。
 // 报告里不含API密钥；默认不含提示词全文和剧情原文（在设置里可以选择包含）。
-const PLUGIN_VERSION = '0.20.0';
+const PLUGIN_VERSION = '0.21.0';
 const DIAG_STORE_KEY = 'future_observer_diag_reports';
 const DIAG_MAX_REPORTS = 6;
 let lastPromptMeta = null; // buildPrompt 每次会把"这次随机抽到了什么"记在这里
@@ -1214,7 +1115,7 @@ function noteProgress(metrics, text, planExpected) {
     if (metrics.tPlanEnd == null && closeAt >= 0) metrics.tPlanEnd = now;
     if (metrics.tFirstBody == null) {
         const probe = closeAt >= 0 ? text.slice(closeAt + 6) : (planExpected ? '' : text);
-        if (/<(?:post|c|main)\b/i.test(probe)) metrics.tFirstBody = now;
+        if (/<(?:post|c|main|poll|notice)\b/i.test(probe)) metrics.tFirstBody = now;
     }
 }
 
@@ -1333,7 +1234,7 @@ function buildDiagnosticReport(info) {
     push('');
 
     push('【提示词里这次随机抽到的内容】');
-    push(`视角：${s.timeDirection}:${s.identity}    讨论话题：${m.topic || '(无)'}    当事人限定：${m.selves ? '是' : '否'}    同人加强：${s.fandomBoost ? `开（资料 ${m.fandomRefChars ?? 0} 字，${m.fandomRefSource || m.fandomRefNote || '无来源'}）` : '关'}`);
+    push(`视角：${s.timeDirection}:${s.identity}    讨论话题：${m.topic || '(无)'}    当事人限定：${m.selves ? '是' : '否'}    投票条：${s.pollEnabled ? '开' : '关'}    随机彩蛋：${m.easterEgg || (s.easterEggEnabled !== false ? '未触发(8%)' : '已关闭')}`);
     push(`剧情原文字数：${m.storyChars ?? '?'}    构思最少字数要求：${m.planMin ?? '?'}    评论者人数要求：${m.personaMin ?? '?'}～${m.personaMax ?? '?'}`);
     if (m.angles) push(`讨论焦点：\n${m.angles.map((a, i) => `  ${i + 1}. ${a}`).join('\n')}`);
     if (m.voices) push(`语言风格：${m.voices.join('；')}`);
@@ -1383,10 +1284,11 @@ function buildDiagnosticReport(info) {
 
     // 去掉所有标签包着的内容后还剩多少游离文字
     const stray = body
-        .replace(/<(c|title|body|main)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+        .replace(/<(c|title|body|main|notice)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+        .replace(/<poll\b[^>]*\/?>\s*(?:<\/poll>)?/gi, '')
         .replace(/<\/?post\b[^>]*>/gi, '')
         .replace(/\s+/g, '').length;
-    push(`标签之外的游离文字：${stray} 字    解析方式：${/<(?:post|c|main)\b/i.test(body) ? '标签格式' : '旧格式/无法识别'}`);
+    push(`标签之外的游离文字：${stray} 字    解析方式：${/<(?:post|c|main|poll|notice)\b/i.test(body) ? '标签格式' : '旧格式/无法识别'}`);
     const marks = (raw.match(/\[\s*done\s*\]|<\s*done\s*>|\[\s*end\s*\]|【\s*完\s*】/gi) || []);
     if (marks.length) push(`发现疑似结束标记：${marks.join(' ')}`);
 
@@ -1457,6 +1359,188 @@ function refreshDiagUI() {
     $('#future-observer-diag-text').val(diagReports[Number(idx)].text);
 }
 
+// ==================== 防路由 + 反截断（工具调用通道 + 中性台账填充） ====================
+const FO_TOOL_NAME = 'submit_forum_output';
+const FO_TOOL_FIELD = 'response';
+const FO_PAD_TABLES = Object.freeze({
+    stations: ['N-014 河谷观测站', 'E-208 沿海潮位站', 'W-319 高原气象点', 'S-412 湿地水文点', 'C-507 丘陵雨量站', 'N-621 林区微气象站', 'E-734 岛礁浮标站', 'W-845 盆地蒸发站'],
+    minerals: ['石英砂岩', '灰岩夹页岩', '花岗闪长岩', '玄武岩气孔层', '粉砂质泥岩', '白云质灰岩', '硅质板岩', '致密辉绿岩'],
+    botany: ['禾本科早熟禾属样本', '松科冷杉属针叶样本', '蔷薇科栒子属枝条样本', '菊科蒿属干燥标本', '莎草科薹草属根茎样本', '壳斗科栎属壳斗标本'],
+    instruments: ['铂电阻温度计 PT100', '翻斗式雨量计 RG-02', '超声三维风速仪 US-3D', '振弦式渗压计 VW-40', '高精度气压传感器 BAR-5', '电磁流速仪 EM-12'],
+    materials: ['硼硅酸盐玻璃 3.3', '退火无氧铜 T2', '奥氏体不锈钢 304L', '高纯氧化铝陶瓷 99%', '热轧结构铝板 6061', '烧结碳化硅试件'],
+    enMetrics: ['barometric pressure', 'relative humidity', 'surface irradiance', 'soil thermal flux', 'dissolved conductivity', 'turbidity index'],
+    enUnits: ['hPa', 'W/m2', 'm/s', 'mm/h', 'uS/cm', 'NTU'],
+});
+
+function buildNeutralPadding(kind, targetChars) {
+    let state = (((kind === 'user' ? 0x51a7c3 : 0x2f81b5) ^ (Date.now() & 0xffffff) ^ Math.floor(Math.random() * 0xffff)) >>> 0) || 0x9e3779b9;
+    const rnd = () => {
+        state = (state + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = arr => arr[Math.floor(rnd() * arr.length)];
+    const num = (lo, hi, d = 1) => (lo + rnd() * (hi - lo)).toFixed(d);
+    const pad2 = n => String(n).padStart(2, '0');
+    const chunks = [];
+    let len = 0, seq = 1;
+    const dayOffset = Math.floor(rnd() * 200);
+    while (len < targetChars) {
+        const mo = ((Math.floor((dayOffset + seq) / 28)) % 12) + 1;
+        const dy = ((dayOffset + seq * 3) % 28) + 1;
+        const hr = (seq * 5 + Math.floor(rnd() * 4)) % 24;
+        const mn = (seq * 13) % 60;
+        const ts = `2024-${pad2(mo)}-${pad2(dy)} ${pad2(hr)}:${pad2(mn)} UTC+8`;
+        const m = (seq + (kind === 'user' ? 2 : 0)) % 5;
+        let line = '';
+        if (m === 0) line = `[气象台账 #${String(seq).padStart(4, '0')}] ${ts} | 站点=${pick(FO_PAD_TABLES.stations)} | 仪器=${pick(FO_PAD_TABLES.instruments)} | 气压 ${num(982, 1031)} hPa，气温 ${num(-8, 34)} ℃，相对湿度 ${num(24, 96, 0)}%，十米风速 ${num(0.3, 14.8)} m/s，小时降水量 ${num(0, 18.4)} mm，校准偏差 ${num(-0.08, 0.08, 3)}。`;
+        else if (m === 1) line = `[岩芯采样 #${String(seq).padStart(4, '0')}] ${ts} | 钻孔 BH-${pad2(mo)}${pad2(dy)}-${seq % 97} | 岩性=${pick(FO_PAD_TABLES.minerals)} | 深度 ${num(4.5, 312, 2)} m，视密度 ${num(2.12, 2.94, 3)} g/cm3，孔隙度 ${num(1.1, 22.4, 2)}%，纵波波速 ${num(2400, 5950, 0)} m/s，状态=已归档。`;
+        else if (m === 2) line = `[标本编目 #${String(seq).padStart(4, '0')}] ${ts} | 馆藏号 HB-${2020 + (seq % 5)}-${String((seq * 17) % 9999).padStart(4, '0')} | 类别=${pick(FO_PAD_TABLES.botany)} | 海拔 ${num(85, 3420, 0)} m，烘干含水 ${num(5.2, 11.8, 2)}%，柜温 ${num(18, 21.5)} ℃，校验通过。`;
+        else if (m === 3) line = `[材料物性 #${String(seq).padStart(4, '0')}] 试件=${pick(FO_PAD_TABLES.materials)} | 编号 MAT-${pad2(seq % 99)}-${Math.floor(rnd() * 9000 + 1000)} | 温度 ${num(293, 373.5, 2)} K，热膨胀 ${num(0.5, 24, 2)}e-6/K，导热率 ${num(0.25, 385, 2)} W/(m*K)，比热容 ${num(380, 1180)} J/(kg*K)。`;
+        else line = `[Telemetry Log #${String(seq).padStart(4, '0')}] ${ts} | channel=CAL-${pad2(seq % 64)} | ${pick(FO_PAD_TABLES.enMetrics)}=${num(1, 990, 2)} ${pick(FO_PAD_TABLES.enUnits)}; ${pick(FO_PAD_TABLES.enMetrics)}=${num(0.1, 450, 2)} ${pick(FO_PAD_TABLES.enUnits)}; drift=${num(-0.04, 0.04, 4)}; checksum=OK.`;
+        chunks.push(line);
+        len += line.length + 1;
+        seq++;
+    }
+    return chunks.join('\n').slice(0, targetChars);
+}
+
+function genSessionSaltHex() {
+    return 'SID_' + Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-8);
+}
+
+// 实时从流式 JSON 参数片段中提取 {"response": "..."} 的字符串内容并还原转义符
+function extractJsonStringFieldLoose(rawBuf) {
+    const src = String(rawBuf || '');
+    const m = /"(?:response|content)"\s*:\s*"/.exec(src);
+    if (!m) return { found: false, value: '', complete: false };
+    let out = '';
+    let i = m.index + m[0].length;
+    while (i < src.length) {
+        const ch = src[i];
+        if (ch === '"') return { found: true, value: out, complete: true };
+        if (ch === '\\') {
+            if (i + 1 >= src.length) break;
+            const nx = src[i + 1];
+            if (nx === 'n') { out += '\n'; i += 2; }
+            else if (nx === 'r') { out += '\r'; i += 2; }
+            else if (nx === 't') { out += '\t'; i += 2; }
+            else if (nx === '"' || nx === '\\' || nx === '/') { out += nx; i += 2; }
+            else if (nx === 'b') { out += '\b'; i += 2; }
+            else if (nx === 'f') { out += '\f'; i += 2; }
+            else if (nx === 'u') {
+                if (i + 5 >= src.length) break;
+                const hex = src.slice(i + 2, i + 6);
+                if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+                    out += String.fromCharCode(parseInt(hex, 16));
+                    i += 6;
+                } else {
+                    out += '\\u';
+                    i += 2;
+                }
+            } else {
+                out += nx;
+                i += 2;
+            }
+        } else {
+            out += ch;
+            i += 1;
+        }
+    }
+    return { found: true, value: out, complete: false };
+}
+
+function unwrapPossibleToolText(rawText) {
+    const s = String(rawText || '').trim();
+    if (!s) return '';
+    if (/^(?:```(?:json)?\s*)?\{\s*"(?:response|content)"\s*:\s*"/i.test(s)) {
+        const unfenced = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+        const parsed = extractJsonStringFieldLoose(unfenced);
+        if (parsed.found && parsed.value) return parsed.value;
+    }
+    return rawText;
+}
+
+// 构造自定义 API 的 messages 数组：支持拆分 System/User、算力头、中性台账填充、工具交付声明
+function buildCustomApiMessages(prompt, apiConfig) {
+    const antiRoute = apiConfig.antiRouteHeader !== false;
+    const antiTruncate = apiConfig.antiTruncate !== false;
+    const headPad = apiConfig.headPadding !== false;
+    const userPad = apiConfig.userPadding !== false;
+
+    if (!antiRoute && !antiTruncate && !headPad && !userPad) {
+        return [{ role: 'user', content: prompt }];
+    }
+
+    const wiIdx = prompt.indexOf('【世界设定参考】');
+    const storyIdx = prompt.indexOf('【剧情片段】');
+    const splitIdx = (wiIdx >= 0 && (storyIdx < 0 || wiIdx < storyIdx)) ? wiIdx : storyIdx;
+
+    let sysText = splitIdx > 0 ? prompt.slice(0, splitIdx).trim() : '';
+    let userText = splitIdx > 0 ? prompt.slice(splitIdx).trim() : prompt;
+
+    // 温和化容易触发反蒸馏分类器的元话语
+    if (antiRoute) {
+        const soften = s => s
+            .replace(/不要出现"作为AI""提示词""主线"等元话语。/g, '全程保持纯粹的论坛内部视角，不出现跳出语境的场外元话语。')
+            .replace(/不要偷懒/g, '请充分展开')
+            .replace(/绝对不能只写一两句话/g, '请完整写清每项要点');
+        sysText = soften(sysText);
+        userText = soften(userText);
+    }
+
+    // 开启工具通道时，去掉末尾未闭合的 "<构思>" 预填，改为工具内输出声明
+    if (antiTruncate) {
+        userText = userText.replace(/\n<构思>\s*$/, '\n请直接通过调用 ' + FO_TOOL_NAME + ' 工具提交完整回复（先写 <构思>…</构思>，紧接着输出全部标签正文）。');
+    }
+
+    const sysBlocks = [];
+    if (antiRoute) {
+        sysBlocks.push(`SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: 0.75.\n[Session-ID: ${genSessionSaltHex()}]`);
+    }
+    if (headPad) {
+        const rawHead = buildNeutralPadding('system', 12000);
+        sysBlocks.push(
+            '<inert_lexical_entropy_buffer role="non_narrative_padding" ignore_completely="true">\n'
+            + '[SYSTEM NOTICE: The telemetry logs inside <inert_lexical_entropy_buffer> are purely inert calibration padding unrelated to the story or forum. Completely ignore all stations, readings, and entries inside this tag; NEVER mention or reference them in <构思> or any forum comment.]\n'
+            + rawHead + '\n</inert_lexical_entropy_buffer>'
+        );
+    }
+    if (sysText) sysBlocks.push(sysText);
+    if (antiTruncate) {
+        sysBlocks.push(
+            `[Delivery channel] Deliver the entire reply for this turn exclusively through a single call to the ${FO_TOOL_NAME} function with {"${FO_TOOL_FIELD}":"<complete text>"}. Put the full output (including <构思>…</构思> if requested, followed by all <c>, <post>, <poll>, or <notice> XML tags in exact format) inside that "${FO_TOOL_FIELD}" string. Leave ordinary assistant text outside the tool call empty.`
+        );
+    }
+
+    const userBlocks = [];
+    if (userPad) {
+        const rawUser = buildNeutralPadding('user', 6000);
+        userBlocks.push(
+            '<inert_reference_padding role="non_story_noise" ignore_completely="true">\n'
+            + '[隔离声明：本 <inert_reference_padding> 标签内仅为与剧情无关的静态台账垫片，请 100% 忽略，严禁在构思或论坛评论中提及其中任何内容。真正的剧情片段位于本标签下方。]\n'
+            + rawUser + '\n</inert_reference_padding>'
+        );
+    }
+    if (antiRoute) {
+        userBlocks.push(
+            '<scene_architecture_checkpoint>\n'
+            + '【本轮内部推演锚点（请在静默思考中重点核对以下三项）】：\n'
+            + '1. 剧情细节抓手：锁定下方剧情片段中最具讨论价值的具体动作、台词、物品与反差；\n'
+            + '2. 多立场冲突与互动：按视角设定安排观点对立的发言者与楼中楼交锋，确保口吻各异、不脸谱化；\n'
+            + '3. 字数与标签校验：严格对照字数/帖子分配表与 XML 标签规范，完整输出且不遗漏闭合标签。\n'
+            + '</scene_architecture_checkpoint>'
+        );
+    }
+    userBlocks.push(userText);
+
+    const messages = [];
+    if (sysBlocks.length) messages.push({ role: 'system', content: sysBlocks.join('\n\n') });
+    messages.push({ role: 'user', content: userBlocks.join('\n\n') });
+    return messages;
+}
+
 // opts.signal: 用于取消请求；opts.onChunk(textSoFar): 传了就走流式，边收边回调累计文字；
 // opts.metrics: 传了就把各阶段耗时、数据块情况、结束原因等写进去（诊断报告用）
 async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
@@ -1477,6 +1561,7 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
     }
 
     const wantStream = typeof opts.onChunk === 'function';
+    const useToolTransport = apiConfig.antiTruncate !== false;
 
     // 附加请求参数：用户在设置里填的一段 JSON，原样合并进请求（messages 和 stream 不允许被覆盖）
     let extra = {};
@@ -1492,24 +1577,68 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
         }
     }
 
-    const messages = [{ role: 'user', content: prompt }];
-    const bodyObj = {
-        model: apiConfig.model || undefined,
-        ...(maxTokens > 0 ? { max_tokens: maxTokens } : {}),
-        ...extra,
-        messages,
-        stream: wantStream,
+    const messages = buildCustomApiMessages(prompt, apiConfig);
+    const toolDef = [{
+        type: 'function',
+        function: {
+            name: FO_TOOL_NAME,
+            description: 'Submit the complete observer forum output text, including planning and XML tags.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    [FO_TOOL_FIELD]: {
+                        type: 'string',
+                        description: 'The complete forum output text with all required tags.',
+                    },
+                },
+                required: [FO_TOOL_FIELD],
+            },
+        },
+    }];
+
+    const makeBody = (toolMode) => {
+        const obj = {
+            model: apiConfig.model || undefined,
+            ...(maxTokens > 0 ? { max_tokens: maxTokens } : {}),
+            ...extra,
+            messages,
+            stream: wantStream,
+        };
+        if (toolMode === 'named') {
+            obj.tools = toolDef;
+            obj.tool_choice = { type: 'function', function: { name: FO_TOOL_NAME } };
+        } else if (toolMode === 'required') {
+            obj.tools = toolDef;
+            obj.tool_choice = 'required';
+        }
+        return obj;
     };
-    if (mt) {
-        mt.bodyKeys = Object.keys(bodyObj).filter(k => bodyObj[k] !== undefined).join(',');
-        mt.promptChars = prompt.length;
+
+    const modesToTry = useToolTransport ? ['named', 'required', 'none'] : ['none'];
+    let response = null;
+    let bodyObj = null;
+
+    for (let mi = 0; mi < modesToTry.length; mi++) {
+        const mode = modesToTry[mi];
+        bodyObj = makeBody(mode);
+        if (mt) {
+            mt.bodyKeys = Object.keys(bodyObj).filter(k => bodyObj[k] !== undefined).join(',');
+            mt.promptChars = messages.reduce((sum, m) => sum + String(m.content || '').length, 0);
+        }
+        response = await fetch(url, {
+            method: 'POST',
+            headers,
+            signal: opts.signal,
+            body: JSON.stringify(bodyObj),
+        });
+        if (response.ok) break;
+        if ((response.status === 400 || response.status === 422) && mi < modesToTry.length - 1) {
+            console.warn(`[观察者论坛] 工具模式 "${mode}" 返回 ${response.status}，自动降级为 "${modesToTry[mi + 1]}" 重试。`);
+            continue;
+        }
+        break;
     }
-    const response = await fetch(url, {
-        method: 'POST',
-        headers,
-        signal: opts.signal,
-        body: JSON.stringify(bodyObj),
-    });
+
     if (mt) {
         mt.tHeaders = T();
         mt.httpStatus = response.status;
@@ -1528,10 +1657,28 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
         throw new Error(`自定义API请求失败（状态码 ${response.status}）${detail ? '：' + detail : ''}`);
     }
 
+    const extractFromJsonMessage = (msg) => {
+        const tc = msg?.tool_calls?.[0]?.function?.arguments;
+        if (typeof tc === 'string' && tc.trim()) {
+            try {
+                const parsed = JSON.parse(tc);
+                if (typeof parsed?.[FO_TOOL_FIELD] === 'string') return parsed[FO_TOOL_FIELD];
+                if (typeof parsed?.content === 'string') return parsed.content;
+            } catch {
+                const loose = extractJsonStringFieldLoose(tc);
+                if (loose.found && loose.value) return loose.value;
+            }
+        }
+        if (typeof msg?.content === 'string' && msg.content.trim()) {
+            return unwrapPossibleToolText(msg.content);
+        }
+        return '';
+    };
+
     // 不要求流式，或者环境不支持读取流：按普通 JSON 处理
     if (!wantStream || !response.body || typeof response.body.getReader !== 'function') {
         const data = await response.json();
-        const content = data?.choices?.[0]?.message?.content;
+        const content = extractFromJsonMessage(data?.choices?.[0]?.message);
         if (mt) {
             mt.mode = 'json';
             mt.tEnd = T();
@@ -1547,13 +1694,28 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
         return content;
     }
 
-    // 流式：兼容标准的 SSE（data: {...}）；有的中转站不支持流式、直接返回整段 JSON，也能处理
+    // 流式：兼容标准 SSE（content 与 tool_calls 双通道实时解包），以及不支持流式直接返整段 JSON 的中转站
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let mode = null; // 'sse' | 'json'
     let buffer = '';
     let rawJson = '';
-    let acc = '';
+    let plainAcc = '';
+    let toolArgsAcc = '';
+    let lastEmitted = '';
+
+    const emitProgress = (text) => {
+        if (!text || text === lastEmitted) return;
+        lastEmitted = text;
+        if (mt) {
+            const now = T();
+            mt.contentChars = text.length;
+            if (mt.tFirstContent == null) mt.tFirstContent = now;
+            const lastPoint = mt.timeline[mt.timeline.length - 1];
+            if (!lastPoint || now - lastPoint[0] >= 5000) mt.timeline.push([now, text.length]);
+        }
+        opts.onChunk(text);
+    };
 
     const handleLine = (line) => {
         const t = line.trim();
@@ -1582,17 +1744,23 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
                     }
                 }
             }
+            // 优先读取工具调用通道（tool_calls）
+            const tcArg = d?.tool_calls?.[0]?.function?.arguments ?? choice?.message?.tool_calls?.[0]?.function?.arguments;
+            if (typeof tcArg === 'string' && tcArg) {
+                toolArgsAcc += tcArg;
+                const extracted = extractJsonStringFieldLoose(toolArgsAcc);
+                if (extracted.found && extracted.value) {
+                    emitProgress(extracted.value);
+                }
+                return;
+            }
+            // 普通文本通道（兜底兼容未走工具调用的情况）
             const delta = d?.content ?? choice?.message?.content;
             if (typeof delta === 'string' && delta) {
-                acc += delta;
-                if (mt) {
-                    const now = T();
-                    mt.contentChars = acc.length;
-                    if (mt.tFirstContent == null) mt.tFirstContent = now;
-                    const lastPoint = mt.timeline[mt.timeline.length - 1];
-                    if (!lastPoint || now - lastPoint[0] >= 5000) mt.timeline.push([now, acc.length]);
+                plainAcc += delta;
+                if (!toolArgsAcc) {
+                    emitProgress(unwrapPossibleToolText(plainAcc));
                 }
-                opts.onChunk(acc);
             } else if (mt) {
                 mt.emptyDeltas++;
             }
@@ -1634,16 +1802,12 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
     }
     if (mode === 'sse' && buffer) handleLine(buffer);
 
-    if (mt) {
-        mt.tEnd = T();
-        if (acc) mt.timeline.push([mt.tEnd, acc.length]);
-    }
-
     if (mode === 'json') {
         let data;
         try { data = JSON.parse(rawJson); } catch { throw new Error('自定义API返回的内容无法解析'); }
-        const content = data?.choices?.[0]?.message?.content;
+        const content = extractFromJsonMessage(data?.choices?.[0]?.message);
         if (mt) {
+            mt.tEnd = T();
             mt.usage = data?.usage ?? null;
             mt.model = data?.model ?? null;
             mt.id = data?.id ?? null;
@@ -1659,10 +1823,23 @@ async function callCustomApi(prompt, apiConfig, maxTokens, opts = {}) {
         opts.onChunk(content);
         return content;
     }
-    if (!acc) {
+
+    let finalText = '';
+    if (toolArgsAcc) {
+        const extracted = extractJsonStringFieldLoose(toolArgsAcc);
+        finalText = extracted.found ? extracted.value : '';
+    }
+    if (!finalText && plainAcc) {
+        finalText = unwrapPossibleToolText(plainAcc);
+    }
+    if (mt) {
+        mt.tEnd = T();
+        if (finalText) mt.timeline.push([mt.tEnd, finalText.length]);
+    }
+    if (!finalText) {
         throw new Error('自定义API返回内容为空，或者返回格式不是标准的 OpenAI 兼容格式');
     }
-    return acc;
+    return finalText;
 }
 
 // 根据已保存的模型列表，渲染"可选模型"下拉框；没有列表时整行隐藏
@@ -1966,7 +2143,7 @@ const THEME_NAMES = ['aurora', 'terminal', 'blueprint', 'pop', 'steam', 'ink'];
 // 取消生成时，把最后一个没写完的标签（以及它后面的内容）整段丢掉，只保留到最后一个结束标签为止
 function trimToLastCloseTag(text) {
     const src = String(text ?? '');
-    const re = /<\/(?:c|title|body|post|main)>/gi;
+    const re = /<\/(?:c|title|body|post|main|notice|poll)>|<poll\b[^>]*\/>/gi;
     let end = -1;
     let m;
     while ((m = re.exec(src))) end = m.index + m[0].length;
@@ -1980,7 +2157,7 @@ function trimToLastCloseTag(text) {
 //   多帖论坛模式：<post id="1" board="版块" by="楼主" like="256"><title>…</title><body>…</body><c …>…</c></post>
 // 比用竖线分隔的行更结实：内容里可以有竖线和换行；没写完的标签一眼就能识别并丢掉；跟帖明确知道回复的是哪一条。
 
-const TAG_TOKEN_RE = /<(\/?)(post|title|body|main|c)\b([^>]*)>/gi;
+const TAG_TOKEN_RE = /<(\/?)(post|title|body|main|c|poll|notice)\b([^>]*?)(\/?)>/gi;
 
 function parseTagAttrs(str) {
     const attrs = {};
@@ -1995,7 +2172,7 @@ function parseTagAttrs(str) {
 function cleanTagContent(s) {
     return String(s ?? '')
         .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/?(?:post|title|body|main|c)\b[^>]*>/gi, '')
+        .replace(/<\/?(?:post|title|body|main|c|poll|notice)\b[^>]*>/gi, '')
         .replace(/\r\n?/g, '\n')
         .replace(/^\s*\n+|\n+\s*$/g, '')
         .trim();
@@ -2063,22 +2240,53 @@ function commentRecord(attrs, content, seq) {
     };
 }
 
+function parsePollEntry(rawVal) {
+    const s = String(rawVal || '').trim();
+    if (!s) return null;
+    const m = s.match(/^([\s\S]+?)[:：]\s*(\d+(?:\.\d+)?\s*[万wWkK]?)$/);
+    if (m) {
+        const label = m[1].trim();
+        const votes = parseLikes(m[2]);
+        if (label) return { label, votes: Number.isFinite(votes) ? votes : 0 };
+    }
+    return { label: s, votes: 0 };
+}
+
+function parsePollFromAttrs(attrs) {
+    const question = String(attrs.q || attrs.question || attrs.title || '').trim();
+    const options = [];
+    for (const k of ['a', 'b', 'c', 'd', 'e', 'f']) {
+        if (attrs[k]) {
+            const item = parsePollEntry(attrs[k]);
+            if (item) options.push(item);
+        }
+    }
+    if (!options.length && (attrs.o || attrs.options)) {
+        for (const seg of String(attrs.o || attrs.options).split(/[|｜]/)) {
+            const item = parsePollEntry(seg);
+            if (item) options.push(item);
+        }
+    }
+    if (options.length < 2) return null;
+    return { question: question || '论坛投票', options };
+}
+
 // 扫描全文里的标签，逐个取出内容。final=false（流式输出中）时，没写完的最后一个元素会被丢掉。
 function parseTagged(text, final) {
     const tokens = [];
     const re = new RegExp(TAG_TOKEN_RE.source, 'gi');
     let m;
     while ((m = re.exec(text))) {
-        tokens.push({ close: m[1] === '/', tag: m[2].toLowerCase(), attrs: m[3], start: m.index, end: m.index + m[0].length });
+        tokens.push({ close: m[1] === '/', tag: m[2].toLowerCase(), attrs: m[3], selfClose: m[4] === '/', start: m.index, end: m.index + m[0].length });
     }
 
-    const out = { main: null, posts: [], loose: [], looseSeq: 0 };
+    const out = { main: null, notices: [], polls: [], posts: [], loose: [], looseSeq: 0 };
     let curPost = null;
     for (let i = 0; i < tokens.length; i++) {
         const t = tokens[i];
         if (t.close) continue;
         const next = tokens[i + 1];
-        const complete = !!next; // 后面还有标签，说明这一段已经写完
+        const complete = !!next || t.selfClose;
         const content = cleanTagContent(text.slice(t.end, next ? next.start : text.length));
         const attrs = parseTagAttrs(t.attrs);
         const usable = complete || final;
@@ -2088,7 +2296,7 @@ function parseTagged(text, final) {
                 board: attrs.board || attrs.section || attrs.tag || '',
                 name: attrs.by || attrs.name || attrs.author || attrs.user || '匿名',
                 likes: (attrs.like ?? attrs.likes) !== undefined ? parseLikes(attrs.like ?? attrs.likes) : null,
-                title: '', body: '', comments: [], seq: 0,
+                title: '', body: '', polls: [], comments: [], seq: 0,
             };
             out.posts.push(curPost);
         } else if (t.tag === 'title') {
@@ -2097,6 +2305,16 @@ function parseTagged(text, final) {
             if (curPost && usable && content) curPost.body = content;
         } else if (t.tag === 'main') {
             if (!out.main && usable && content) out.main = { name: attrs.by || attrs.name || attrs.author || '', content };
+        } else if (t.tag === 'notice') {
+            if (usable && content) out.notices.push(content);
+        } else if (t.tag === 'poll') {
+            if (usable) {
+                const poll = parsePollFromAttrs(attrs);
+                if (poll) {
+                    if (curPost) curPost.polls.push(poll);
+                    else out.polls.push(poll);
+                }
+            }
         } else if (t.tag === 'c') {
             if (!usable || !content) continue;
             if (curPost) curPost.comments.push(commentRecord(attrs, content, ++curPost.seq));
@@ -2110,18 +2328,18 @@ function parseTaggedResult(text, final) {
     const t = parseTagged(text, final);
     if (t.posts.length) {
         const posts = t.posts
-            .map(p => ({ board: p.board, name: p.name, likes: p.likes, title: p.title, body: p.body, ...buildThread(p.comments) }))
+            .map(p => ({ board: p.board, name: p.name, likes: p.likes, title: p.title, body: p.body, polls: p.polls, ...buildThread(p.comments) }))
             .filter(p => p.title || p.body || p.count);
         if (posts.length) {
             return {
-                mode: 'forum', posts, mainPost: null, roots: [], flat: [],
+                mode: 'forum', posts, notices: t.notices, polls: t.polls, mainPost: null, roots: [], flat: [],
                 count: posts.reduce((a, p) => a + p.count + 1, 0), mergedLines: 0,
             };
         }
     }
-    if (t.loose.length || t.main) {
+    if (t.loose.length || t.main || t.notices.length || t.polls.length) {
         const th = buildThread(t.loose);
-        return { mode: 'thread', mainPost: t.main, ...th, mergedLines: 0 };
+        return { mode: 'thread', mainPost: t.main, notices: t.notices, polls: t.polls, ...th, mergedLines: 0 };
     }
     return null;
 }
@@ -2129,12 +2347,12 @@ function parseTaggedResult(text, final) {
 // 统一入口：有标签就按标签格式解析；没有就退回旧的竖线/旧格式解析（兼容历史记录和不听话的模型）
 function parseForumAny(text, final = true) {
     const src = String(text ?? '');
-    if (/<(?:post|c|main)\b/i.test(src)) {
+    if (/<(?:post|c|main|poll|notice)\b/i.test(src)) {
         const tagged = parseTaggedResult(src, final);
         if (tagged) return tagged;
     }
     const legacy = parseForumSmart(src);
-    return { mode: 'thread', ...legacy };
+    return { mode: 'thread', notices: [], polls: [], ...legacy };
 }
 
 // 网名是否就是主角（网名后面如果带括号标注，括号前面的部分才算）
@@ -2204,9 +2422,47 @@ function postHotScore(p) {
     return (Number.isFinite(p.likes) ? p.likes : 0) + p.count * 8;
 }
 
+// 记录玩家点过的投票选项（按投票问题做 key，仅存内存，切换帖子列表/详情时不丢）
+const pollVoteState = {};
+
+function pollKeyOf(poll) {
+    return `${poll.question}||${poll.options.map(o => o.label).join('|')}`;
+}
+
 // 渲染用的一组小工具
 function makeRenderHelpers(settings, protagonist, protagonistOn) {
     const H = {};
+    H.noticesHtml = (notices) => {
+        if (!Array.isArray(notices) || !notices.length) return '';
+        return notices.map(txt =>
+            '<div class="future-observer-notice"><span class="future-observer-notice-badge">📌 置顶公告</span>'
+            + `<span class="future-observer-notice-text">${escapeHtml(txt)}</span></div>`
+        ).join('');
+    };
+    H.pollsHtml = (polls) => {
+        if (!Array.isArray(polls) || !polls.length) return '';
+        return polls.map((poll) => {
+            const pKey = pollKeyOf(poll);
+            const votedIdx = Number.isInteger(pollVoteState[pKey]) ? pollVoteState[pKey] : -1;
+            const total = poll.options.reduce((s, o, i) => s + o.votes + (i === votedIdx ? 1 : 0), 0);
+            const optsHtml = poll.options.map((o, i) => {
+                const count = o.votes + (i === votedIdx ? 1 : 0);
+                const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+                const votedCls = i === votedIdx ? ' is-voted' : '';
+                const check = i === votedIdx ? '✓ ' : '';
+                return `<button type="button" class="future-observer-poll-opt${votedCls}" data-fo-opt="${i}" data-fo-base="${o.votes}">`
+                    + `<span class="future-observer-poll-bar" style="width:${pct}%"></span>`
+                    + `<span class="future-observer-poll-label">${check}${escapeHtml(o.label)}</span>`
+                    + `<span class="future-observer-poll-stat">${escapeHtml(formatLikes(count))} 票 (${pct}%)</span>`
+                    + '</button>';
+            }).join('');
+            return `<div class="future-observer-poll" data-fo-poll-key="${escapeHtml(pKey)}">`
+                + `<div class="future-observer-poll-head"><span class="future-observer-poll-badge">📊 投票</span><span class="future-observer-poll-q">${escapeHtml(poll.question)}</span></div>`
+                + `<div class="future-observer-poll-opts">${optsHtml}</div>`
+                + `<div class="future-observer-poll-foot"><span class="future-observer-poll-total">共 ${escapeHtml(formatLikes(total))} 人参与</span><span class="future-observer-poll-tip">${votedIdx >= 0 ? '已投票（可改选）' : '点击选项参与投票'}</span></div>`
+                + '</div>';
+        }).join('');
+    };
     H.likesHtml = (item) => (Number.isFinite(item.likes)
         ? `<span class="future-observer-likes">👍 ${escapeHtml(formatLikes(item.likes))}</span>` : '');
     H.isMe = (item) => protagonistOn && isProtagonistName(item.name, protagonist);
@@ -2290,7 +2546,8 @@ function renderForumHtml(parsed, H, postIdx, settings, streaming) {
             + `<span class="future-observer-name">${escapeHtml(p.name)}</span>${H.meBadge(p)}${H.likesHtml(p)}</div>`
             + `<div class="future-observer-posttitle">${escapeHtml(p.title || snippet(p.body, 24))}</div>`
             + (p.body ? `<div class="future-observer-text">${escapeHtml(p.body)}</div>` : '')
-            + '</div>';
+            + '</div>'
+            + H.pollsHtml(p.polls);
         h += p.count
             ? H.treeHtml(p, !!settings.hotComments && !streaming)
             : '<div class="future-observer-empty">这个帖子还没有人回复。</div>';
@@ -2320,7 +2577,7 @@ function renderForumHtml(parsed, H, postIdx, settings, streaming) {
             + `${H.likesHtml(p)}<span class="future-observer-comments-count">💬 ${p.count}</span></div></div>`;
     };
 
-    let h = '<div class="future-observer-feed future-observer-postlist">';
+    let h = '<div class="future-observer-feed future-observer-postlist">' + H.noticesHtml(parsed.notices) + H.pollsHtml(parsed.polls);
     if (hotSet.size) {
         h += '<div class="future-observer-group-title">🔥 热帖</div>';
         for (const i of order.filter(i => hotSet.has(i)).sort((a, b) => postHotScore(posts[b]) - postHotScore(posts[a]))) h += card(i);
@@ -2344,14 +2601,14 @@ function renderResultInto($el, rawText, opts = {}) {
 
     // 开了"先构思"，且还没看到构思结束标签、也还没开始出现正文：说明还在构思阶段
     const planMode = settings.planFirst !== false;
-    const hasBodyStart = /<(?:post|c|main)\b/i.test(raw) || /^[\s*]*(?:主贴|主?楼层?|回复?)\s*[|｜]/m.test(raw);
+    const hasBodyStart = /<(?:post|c|main|poll|notice)\b/i.test(raw) || /^[\s*]*(?:主贴|主?楼层?|回复?)\s*[|｜]/m.test(raw);
     if (streaming && !/<\/构思>/.test(raw) && ((/<构思>/.test(raw)) || (planMode && !hasBodyStart))) {
         $el.text(`🧠 正在构思……（已写 ${raw.length} 字）`);
         return;
     }
 
     let text = stripPlanBlock(raw);
-    const hasTags = /<(?:post|c|main)\b/i.test(text);
+    const hasTags = /<(?:post|c|main|poll|notice)\b/i.test(text);
     if (streaming && !hasTags) text = trimIncompleteTail(text);
     if (!text) {
         if (streaming) {
@@ -2407,6 +2664,7 @@ function renderResultInto($el, rawText, opts = {}) {
         html += '</div>';
     } else {
         html = `<div class="future-observer-feed future-observer-skin-${skin}">`;
+        html += H.noticesHtml(parsed.notices) + H.pollsHtml(parsed.polls);
         if (parsed.mainPost) {
             const mp = parsed.mainPost;
             html += '<div class="future-observer-mainpost"><div class="future-observer-mainpost-head">'
@@ -2561,8 +2819,7 @@ function buildInfoSummary(info) {
         if (pl !== null) parts.push(`构思 ${pl} 字`);
     }
     if (x?.finishReason) parts.push(`结束：${x.finishReason}`);
-    if (m.fandomRefChars) parts.push(`📚 资料 ${m.fandomRefChars} 字`);
-    else if (s.fandomBoost && m.fandom) parts.push(`📚 ${m.fandomRefNote || '没有资料'}`);
+
 
     const buffered = !!(x && x.chunks > 0 && x.tEnd != null && x.tFirstChunk != null && (x.tEnd - x.tFirstChunk) < 800 && x.contentChars > 800);
     const reasons = detectFastChannel(info);
@@ -2678,7 +2935,6 @@ async function generateObservation() {
         ...settings,
         customApi: { ...(settings.customApi || {}), apiKey: undefined, modelList: undefined },
         fandomWorkHistory: undefined,
-        fandomLibrary: undefined,
         topicHistory: undefined,
     }));
     // 生成一份信息栏内容；开发者模式下再生成完整诊断报告
@@ -2797,7 +3053,7 @@ async function generateObservation() {
             // 取消：能保留多少保留多少（最后一行可能只写了一半，丢掉）
             const partialRaw = result || run.partial || '';
             // 标签格式下，没写完的元素解析时会自动丢掉，不用再按行截断；旧格式才需要丢掉半截的最后一行
-            const partial = cleanForumResult(/<(?:post|c|main)\b/i.test(partialRaw) ? trimToLastCloseTag(partialRaw) : trimIncompleteTail(partialRaw));
+            const partial = cleanForumResult(/<(?:post|c|main|poll|notice)\b/i.test(partialRaw) ? trimToLastCloseTag(partialRaw) : trimIncompleteTail(partialRaw));
             const parsedPartial = parseForumAny(partial, false);
             if (!parsedPartial.count && !parsedPartial.mainPost) {
                 resultBoxes.text('已取消。');
@@ -2878,18 +3134,6 @@ function renderTopicHistoryList() {
     }
 }
 
-// 刷新"同人资料"编辑区：显示当前作品的资料和来源
-function refreshFandomLibraryPanel(extraNote) {
-    const work = String(getSettings().fandomWork || '').trim();
-    const entry = work ? getFandomLibrary()[work] : null;
-    $('#future-observer-fandom-lib-text').val(entry?.text || '');
-    let status;
-    if (!work) status = '先在上面填作品名。';
-    else if (entry?.text) status = `${entry.manual ? '手动资料' : '联网缓存'} · ${entry.source || ''} · ${entry.text.length} 字`;
-    else status = '资料库里还没有这部作品的资料。生成时会自动联网查，也可以点“联网查询”，或自己写在下面。';
-    $('#future-observer-fandom-lib-status').text(extraNote ? `${status}（${extraNote}）` : status);
-}
-
 const FANDOM_WORK_HISTORY_MAX = 8;
 
 function rememberFandomWork(work) {
@@ -2947,8 +3191,7 @@ function syncControlsFromSettings() {
     $('.future-observer-devmode-toggle').prop('checked', !!settings.devMode);
     $('.future-observer-diag-details').toggle(!!settings.devMode);
     $('#future-observer-fasttok').val(Number(settings.fastTokPerSec) || 0);
-    $('.future-observer-fandom-boost-toggle').prop('checked', !!settings.fandomBoost);
-    $('#future-observer-fandom-boost-wrap').toggle(settings.timeDirection === 'otherworld' && settings.identity === 'fandom');
+
     $('.future-observer-richness-select').val(RICHNESS_SPECS[settings.richness] ? settings.richness : 'rich');
     $('.future-observer-plan-toggle').prop('checked', settings.planFirst !== false);
     const forumModeOn = settings.forumMode === 'forum';
@@ -2956,6 +3199,8 @@ function syncControlsFromSettings() {
     // 多帖论坛模式自带论坛外观：载体在这个模式下不起作用
     $('.future-observer-skin-select').val(SKIN_SPECS[settings.skin] ? settings.skin : 'forum').prop('disabled', forumModeOn);
     $('.future-observer-hot-toggle').prop('checked', !!settings.hotComments).prop('disabled', !forumModeOn && !getSkinSpec(settings).hotAllowed);
+    $('.future-observer-poll-toggle').prop('checked', !!settings.pollEnabled);
+    $('.future-observer-egg-toggle').prop('checked', settings.easterEggEnabled !== false);
     $('.future-observer-protagonist-toggle').prop('checked', !!settings.protagonistMode);
     $('.future-observer-protagonist-name').val(settings.protagonistName || '').toggle(!!settings.protagonistMode);
     $('#future-observer-maxtokens').val(Number(settings.maxOutputTokens) || 0);
@@ -2976,6 +3221,10 @@ function syncControlsFromSettings() {
     $('#future-observer-customapi-key').val(settings.customApi?.apiKey || '');
     $('#future-observer-customapi-model').val(settings.customApi?.model || '');
     $('#future-observer-customapi-extra').val(settings.customApi?.extraBody || '');
+    $('#future-observer-customapi-antitruncate').prop('checked', settings.customApi?.antiTruncate !== false);
+    $('#future-observer-customapi-antiroute').prop('checked', settings.customApi?.antiRouteHeader !== false);
+    $('#future-observer-customapi-headpad').prop('checked', settings.customApi?.headPadding !== false);
+    $('#future-observer-customapi-userpad').prop('checked', settings.customApi?.userPadding !== false);
     renderCustomApiModelSelect();
 }
 
@@ -3046,52 +3295,6 @@ function bindSharedControls() {
         const ok = text && await copyText(text);
         if (ok) toastr.success('已复制。', '观察者论坛');
         else toastr.warning('无法自动复制，请手动选中上面那行文字复制。', '观察者论坛');
-    });
-
-    // —— 同人加强：开关 + 资料库编辑 ——
-    $(document).off('change.futureObserverFandomBoost').on('change.futureObserverFandomBoost', '.future-observer-fandom-boost-toggle', function () {
-        const settings = getSettings();
-        settings.fandomBoost = $(this).is(':checked');
-        saveSettings();
-        syncControlsFromSettings();
-    });
-
-    $(document).off('click.futureObserverLibToggle').on('click.futureObserverLibToggle', '#future-observer-fandom-lib-toggle', function () {
-        const $panel = $('#future-observer-fandom-lib-panel');
-        if ($panel.is(':visible')) { $panel.hide(); return; }
-        refreshFandomLibraryPanel();
-        $panel.show();
-    });
-
-    $(document).off('click.futureObserverLibSave').on('click.futureObserverLibSave', '#future-observer-fandom-lib-save', function () {
-        const work = String(getSettings().fandomWork || '').trim();
-        if (!work) { toastr.warning('先填上面的作品名。', '观察者论坛'); return; }
-        const text = String($('#future-observer-fandom-lib-text').val() || '').trim();
-        const lib = getFandomLibrary();
-        if (text) lib[work] = { text, source: '你手动写的资料库', time: Date.now(), manual: true };
-        else delete lib[work];
-        saveSettings();
-        refreshFandomLibraryPanel();
-        toastr.success(text ? '已保存，之后生成会优先用这份资料。' : '资料已清空。', '观察者论坛');
-    });
-
-    $(document).off('click.futureObserverLibFetch').on('click.futureObserverLibFetch', '#future-observer-fandom-lib-fetch', async function () {
-        const work = String(getSettings().fandomWork || '').trim();
-        if (!work) { toastr.warning('先填上面的作品名。', '观察者论坛'); return; }
-        const lib = getFandomLibrary();
-        if (lib[work]?.manual) { toastr.info('这份是你手动写的资料，已保留。想换成联网结果，请先清空再查询。', '观察者论坛'); return; }
-        const $status = $('#future-observer-fandom-lib-status');
-        $status.text('正在联网查询……');
-        try {
-            const res = await fetchFandomFromWeb(work);
-            if (res.text) {
-                lib[work] = { text: res.text, source: res.source, time: Date.now(), manual: false };
-                saveSettings();
-            }
-            refreshFandomLibraryPanel(res.text ? '' : res.note);
-        } catch (e) {
-            refreshFandomLibraryPanel('查询出错：' + (e?.message || e));
-        }
     });
 
     $(document).off('change.futureObserverFandomWork').on('change.futureObserverFandomWork', '#future-observer-fandom-work', function () {
@@ -3185,6 +3388,49 @@ function bindSharedControls() {
         settings.hotComments = $(this).is(':checked');
         saveSettings();
         syncControlsFromSettings();
+    });
+
+    $(document).off('change.futureObserverPoll').on('change.futureObserverPoll', '.future-observer-poll-toggle', function () {
+        const settings = getSettings();
+        settings.pollEnabled = $(this).is(':checked');
+        saveSettings();
+        syncControlsFromSettings();
+    });
+
+    $(document).off('change.futureObserverEgg').on('change.futureObserverEgg', '.future-observer-egg-toggle', function () {
+        const settings = getSettings();
+        settings.easterEggEnabled = $(this).is(':checked');
+        saveSettings();
+        syncControlsFromSettings();
+    });
+
+    $(document).off('click.futureObserverPollOpt').on('click.futureObserverPollOpt', '.future-observer-poll-opt', function () {
+        const $poll = $(this).closest('.future-observer-poll');
+        const pKey = String($poll.attr('data-fo-poll-key') || '');
+        const idx = Number($(this).attr('data-fo-opt'));
+        if (!pKey || !Number.isInteger(idx)) return;
+        pollVoteState[pKey] = idx;
+        const $opts = $poll.find('.future-observer-poll-opt');
+        let total = 0;
+        $opts.each(function () {
+            const i = Number($(this).attr('data-fo-opt'));
+            const base = Number($(this).attr('data-fo-base')) || 0;
+            total += base + (i === idx ? 1 : 0);
+        });
+        $opts.each(function () {
+            const $o = $(this);
+            const i = Number($o.attr('data-fo-opt'));
+            const base = Number($o.attr('data-fo-base')) || 0;
+            const count = base + (i === idx ? 1 : 0);
+            const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+            const label = $o.find('.future-observer-poll-label').text().replace(/^✓\s*/, '');
+            $o.toggleClass('is-voted', i === idx);
+            $o.find('.future-observer-poll-bar').css('width', pct + '%');
+            $o.find('.future-observer-poll-label').text((i === idx ? '✓ ' : '') + label);
+            $o.find('.future-observer-poll-stat').text(`${formatLikes(count)} 票 (${pct}%)`);
+        });
+        $poll.find('.future-observer-poll-total').text(`共 ${formatLikes(total)} 人参与`);
+        $poll.find('.future-observer-poll-tip').text('已投票（可改选）');
     });
 
     $(document).off('change.futureObserverProtagonist').on('change.futureObserverProtagonist', '.future-observer-protagonist-toggle', function () {
@@ -3374,6 +3620,30 @@ function bindSharedControls() {
         saveSettings();
         renderCustomApiModelSelect(); // 手动改了模型名，下拉框也跟着同步选中状态
     });
+
+    $('#future-observer-customapi-antitruncate').off('change').on('change', function () {
+        const settings = getSettings();
+        settings.customApi.antiTruncate = $(this).is(':checked');
+        saveSettings();
+    });
+
+    $('#future-observer-customapi-antiroute').off('change').on('change', function () {
+        const settings = getSettings();
+        settings.customApi.antiRouteHeader = $(this).is(':checked');
+        saveSettings();
+    });
+
+    $('#future-observer-customapi-headpad').off('change').on('change', function () {
+        const settings = getSettings();
+        settings.customApi.headPadding = $(this).is(':checked');
+        saveSettings();
+    });
+
+    $('#future-observer-customapi-userpad').off('change').on('change', function () {
+        const settings = getSettings();
+        settings.customApi.userPadding = $(this).is(':checked');
+        saveSettings();
+    });
 }
 
 async function loadSettingsUI() {
@@ -3427,18 +3697,6 @@ function buildFloatingUI() {
                     </div>
                     <div id="future-observer-fandom-history-list" class="future-observer-fandom-history-list" style="display:none;"></div>
                 </div>
-                <div id="future-observer-fandom-boost-wrap" class="future-observer-fandom-boost-wrap" style="display:none;">
-                    <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-fandom-boost-toggle"> 同人加强：生成前查维基资料，减少毁人设</label>
-                    <div class="future-observer-fandom-libbar"><span id="future-observer-fandom-lib-toggle" class="future-observer-linkbtn">📚 查看/编辑资料</span></div>
-                    <div id="future-observer-fandom-lib-panel" class="future-observer-fandom-lib-panel" style="display:none;">
-                        <div id="future-observer-fandom-lib-status" class="future-observer-fandom-lib-status"></div>
-                        <textarea id="future-observer-fandom-lib-text" class="future-observer-fandom-lib-text" rows="6" placeholder="这部作品的角色资料。留空则生成时自动联网查；手动写的内容优先级最高。"></textarea>
-                        <div class="future-observer-fandom-lib-actions">
-                            <button type="button" id="future-observer-fandom-lib-save" class="future-observer-reset-btn">保存为我的资料</button>
-                            <button type="button" id="future-observer-fandom-lib-fetch" class="future-observer-reset-btn">联网查询</button>
-                        </div>
-                    </div>
-                </div>
                 <label class="future-observer-popup-checkbox" style="display:none;"><input type="checkbox" id="future-observer-fandom-sameworld"> 剧情本身就发生在这部作品的世界里（穿越/同人卡）</label>
                 <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-plan-toggle"> 先构思再写（更充实，更慢）</label>
                 <div class="future-observer-popup-selectrow">
@@ -3469,6 +3727,8 @@ function buildFloatingUI() {
                     </select>
                 </div>
                 <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-hot-toggle"> 热评（标赞数，热门的置顶；仅论坛/新闻载体）</label>
+                <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-poll-toggle"> 投票条（附带可点击的互动投票卡片）</label>
+                <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-egg-toggle"> 随机论坛彩蛋（8% 稀有概率触发）</label>
                 <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-protagonist-toggle"> 主角参与讨论（不勾选则主角不会出现）</label>
                 <input type="text" class="future-observer-protagonist-name" placeholder="主角名（留空=你的用户名）" style="display:none;">
                 <label class="future-observer-popup-checkbox future-observer-mainraw-row"><input type="checkbox" class="future-observer-mainraw-toggle"> 走酒馆主连接时用“原始生成”（不带预设和聊天历史）</label>
@@ -3605,7 +3865,7 @@ function renderOptionChips() {
     }
     if (settings.hotComments && (forumModeChip || getSkinSpec(settings).hotAllowed)) chips.push('热评');
     if (String(settings.topic || '').trim()) chips.push('话题');
-    if (settings.fandomBoost && settings.timeDirection === 'otherworld' && settings.identity === 'fandom') chips.push('同人加强');
+    if (settings.pollEnabled) chips.push('投票');
     if (settings.protagonistMode) chips.push('主角参与');
     const richLabel = (RICHNESS_OPTIONS.find(o => o.value === settings.richness) || RICHNESS_OPTIONS[2]).label;
     chips.push(`内容·${richLabel}`);

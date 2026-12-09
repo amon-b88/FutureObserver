@@ -946,23 +946,143 @@
 .future-observer-infocopy{cursor:pointer;text-decoration:underline dotted}
 .future-observer-filternote{margin-top:8px;font-size:.75em;opacity:.55;text-align:center}
 
-/* ==================== 同人加强：资料库 ==================== */
-.future-observer-fandom-boost-wrap{display:flex;flex-direction:column;gap:6px;width:100%}
-.future-observer-fandom-libbar{padding-left:26px}
-.future-observer-linkbtn{font-size:.82em;cursor:pointer;opacity:.75;text-decoration:underline dotted}
-.future-observer-linkbtn:hover{opacity:1}
-.future-observer-fandom-lib-panel{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:10px;background:var(--fo-surface, rgba(127,127,127,.08));border:1px solid var(--fo-line, rgba(127,127,127,.2))}
-.future-observer-fandom-lib-status{font-size:.78em;opacity:.7;line-height:1.5}
-.future-observer-fandom-lib-text{
-    width:100%;
-    min-height:110px;
-    padding:7px 9px;
-    font-size:.82em;
-    line-height:1.5;
-    border-radius:8px;
-    border:1px solid var(--fo-line, rgba(127,127,127,.3));
-    background:rgba(0,0,0,.12);
-    color:inherit;
-    resize:vertical;
+/* ==================== 置顶公告（彩蛋） ==================== */
+.future-observer-notice{
+    display:flex;
+    align-items:flex-start;
+    gap:8px;
+    padding:9px 12px;
+    border-radius:11px;
+    background:rgba(235,75,75,.13);
+    border:1px solid rgba(235,75,75,.42);
+    font-size:.88em;
+    line-height:1.55;
 }
-.future-observer-fandom-lib-actions{display:flex;gap:8px;flex-wrap:wrap}
+.future-observer-notice-badge{
+    flex-shrink:0;
+    font-size:.78em;
+    font-weight:700;
+    padding:1px 7px;
+    border-radius:999px;
+    background:#e04646;
+    color:#fff;
+    white-space:nowrap;
+    margin-top:1px;
+}
+.future-observer-notice-text{
+    flex:1;
+    min-width:0;
+    overflow-wrap:anywhere;
+}
+
+/* ==================== 互动投票条 ==================== */
+.future-observer-poll{
+    padding:12px 14px;
+    border-radius:13px;
+    background:rgba(var(--fo-accent),.09);
+    border:1px solid rgba(var(--fo-accent),.34);
+    display:flex;
+    flex-direction:column;
+    gap:8px;
+}
+.future-observer-poll-head{
+    display:flex;
+    align-items:baseline;
+    gap:8px;
+    flex-wrap:wrap;
+}
+.future-observer-poll-badge{
+    font-size:.72em;
+    font-weight:700;
+    padding:1px 7px;
+    border-radius:999px;
+    background:rgb(var(--fo-accent));
+    color:var(--fo-on-accent, #101114);
+    white-space:nowrap;
+}
+.future-observer-poll-q{
+    font-weight:700;
+    font-size:.95em;
+    line-height:1.45;
+    flex:1;
+    min-width:0;
+    overflow-wrap:anywhere;
+}
+.future-observer-poll-opts{
+    display:flex;
+    flex-direction:column;
+    gap:6px;
+}
+.future-observer-poll-opt{
+    position:relative;
+    overflow:hidden;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:10px;
+    width:100%;
+    padding:8px 11px;
+    border-radius:9px;
+    border:1px solid rgba(127,127,127,.24);
+    background:rgba(127,127,127,.08);
+    color:inherit;
+    font-size:.88em;
+    line-height:1.4;
+    text-align:left;
+    cursor:pointer;
+    transition:border-color .15s ease, transform .1s ease;
+}
+.future-observer-poll-opt:hover{
+    border-color:rgba(var(--fo-accent),.6);
+}
+.future-observer-poll-opt:active{
+    transform:scale(.99);
+}
+.future-observer-poll-opt.is-voted{
+    border-color:rgb(var(--fo-accent));
+    box-shadow:inset 0 0 0 1px rgba(var(--fo-accent),.45);
+}
+.future-observer-poll-bar{
+    position:absolute;
+    left:0;
+    top:0;
+    bottom:0;
+    background:rgba(var(--fo-accent),.22);
+    pointer-events:none;
+    transition:width .28s cubic-bezier(.22,1,.36,1);
+}
+.future-observer-poll-opt.is-voted .future-observer-poll-bar{
+    background:rgba(var(--fo-accent),.34);
+}
+.future-observer-poll-label{
+    position:relative;
+    z-index:1;
+    flex:1;
+    min-width:0;
+    overflow-wrap:anywhere;
+}
+.future-observer-poll-opt.is-voted .future-observer-poll-label{
+    font-weight:700;
+}
+.future-observer-poll-stat{
+    position:relative;
+    z-index:1;
+    flex-shrink:0;
+    font-size:.82em;
+    opacity:.75;
+    font-variant-numeric:tabular-nums;
+    white-space:nowrap;
+}
+.future-observer-poll-foot{
+    font-size:.76em;
+    opacity:.58;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+}
+.future-observer-popup.future-observer-th-pop .future-observer-poll,
+.future-observer-popup.future-observer-th-pop .future-observer-notice{
+    background:#fff;
+    border:2px solid #161616;
+    box-shadow:3px 3px 0 #161616;
+}
