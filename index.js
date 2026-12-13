@@ -45,6 +45,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     fandomWork: '', // 异世界·同人模式指定的作品名，留空=AI自由选择
     fandomWorkHistory: [], // 之前填过的作品名，最新的在最前面，供输入框旁边的历史下拉用
     fandomSameWorld: false, // 剧情本身就发生在这部作品的世界里（穿越/同人卡），而不是外部围观
+    fandomCast: '', // 指定本轮必须出场的角色名（同人/当事人模式可用，顿号或逗号分隔）
     theme: 'aurora', // 主题：'aurora' 极光（随时间方向变色）| 'terminal' 复古终端 | 'blueprint' 蓝图 | 'pop' 波普漫画 | 'steam' 蒸汽朋克 | 'ink' 水墨
     fabEnabled: true,
     worldInfoEnabled: true,
@@ -186,18 +187,24 @@ function maybeBuildEasterEggRule(settings) {
     return { text: `\n\n${picked.text}`, name: picked.name };
 }
 
-function buildFandomIdentityText(work, isSameWorld) {
+function buildFandomIdentityText(work, isSameWorld, cast = '') {
     const trimmed = String(work || '').trim();
+    const castStr = String(cast || '').trim();
     const scope = trimmed
-        ? `本次指定的作品/范围是"${trimmed}"，请只从这个作品里选取角色作为评论者，不要混入其他作品的角色。而且要尊重这些角色在原作里真实的人物关系（比如谁是谁的师父、谁跟谁是对头、谁跟谁是队友），评论/吵架/附和的时候，语气和立场要符合这层原作关系，不要把他们当成互不相干的陌生网友。`
-        : '没有指定具体作品，请你自由选取几部大众熟悉的动漫、游戏、电影等作品里的角色来评论，可以混搭多个不同作品的角色，这种情况下角色之间不需要有原作关系，正常当作互不相干的路人网友处理即可。';
+        ? `本次指定的作品/范围是"${trimmed}"，请只从这个作品里选取角色作为评论者，不要混入其他作品的角色。尊重他们在原作里真实的人物关系（师徒、宿敌、搭档、上下级、冤家），吵架、拆台或护短都要符合这层关系。`
+        : '没有指定具体作品，请自由挑选最容易被眼前这段剧情戳到痛点、笑点或雷点的动漫/游戏/小说角色来围观发言。';
+    const castReq = castStr
+        ? `
+【指定出场角色】以下角色本轮必须露面发言：${castStr}（可再自然搭配几位同作品或相关角色一起互动）。`
+        : '';
 
-    const base = `每个评论者是来自其他虚构作品（动漫、游戏、电影、小说等）的角色，模仿这些角色本身的性格、语气、口头禅去点评这段剧情。${scope}
-评论者的网名要贴合该角色的性格/身份设计（可以中二、可以霸气、可以搞笑），并且必须在网名后面用括号标注这个角色的真实姓名，方便认出是谁，网名（by 属性）的写法例如：
-<c n="1" by="疾风影帝（漩涡鸣人）">这忍术用得也太糙了吧……</c>
-<c n="3" by="桃芝丽庄园主（罗宾）">有点意思，这段历史我要记下来。</c>
-这条"网名+括号真名"的格式规则，只在这个同人模式下使用。
-如果某位评论者提到"要来帮忙""要送/给点什么"这类实际行动，所提供的帮助/物品力度要匹配这个角色在原作里真实的身份地位和能力等级（比如战力顶尖的强者，就不该随口说要送一把普通铁剑这种不符身份的东西），同时也要考虑别让这类帮助严重打破当前故事本身的剧情节奏和强度平衡。`;
+    const base = `每个评论者都是来自其他虚构作品的角色本人。${scope}${castReq}
+【强人设还原——严禁把角色写成“套皮贴吧老哥”】
+- 认知滤镜与盲区：每个角色必须用自己原作的世界观、价值观、执念或心理阴影去理解（甚至曲解）眼前这段剧情。例如：习惯弱肉强食的角色会嗤笑主角心软，经历过背叛的角色会对善意举动极度警惕，不懂现代网络梗的角色就真的看不懂别人在刷什么。
+- 去贴吧化语感：严禁靠“满嘴网络热词 + 句尾硬塞一句口头禅”来装像。寡言冷淡的角色就惜字如金只发几个字；高傲或懒散的角色不会像热心课代表一样给人长篇科普；脾气冲的角色直接开喷。不要主动套用“我来给你寄武器/跨界帮忙”这类烂大街套路。
+- 网名格式（仅同人模式）：网名贴合角色性格或身份，必须在网名后用全角括号标注真名，例如：
+<c n="1" by="疾风影帝（漩涡鸣人）">这招用得也太糙了吧……</c>
+<c n="3" by="考古笔记（妮可·罗宾）">这种反应，倒像是被人抹去过记忆呢。</c>`;
 
     if (isSameWorld) {
         return `${base}
@@ -398,7 +405,18 @@ const RICHNESS_OPTIONS = [
 
 // 构思部分要求的最少字数（写进提示词；生成后也拿它来判断这次构思是不是偏短）
 // 构思越深，后面的正文越舍得展开（实测构思三千多字时，正文能写到六千字），所以最低字数设得比较高
-const PLAN_MIN_CHARS = { brief: 400, normal: 800, rich: 1400, epic: 2200 };
+const PLAN_MIN_CHARS = { brief: 300, normal: 500, rich: 800, epic: 1200 };
+
+// v0.23.0：动态社区生态主基调——每轮只随机抽 1 种，彻底打破“每轮必有一考据一杠精一护短”的打卡八股
+const FORUM_VIBES = [
+    { name: '乐子人拱火歪楼', desc: '大家根本没把正经主线当回事，全员抓着某个离谱的细节、尴尬的停顿或没情商的台词疯狂起哄玩梗，越聊越歪，最后甚至吵到完全不相干的事上去了。' },
+    { name: '两派立场撕破脸', desc: '针对剧情里某个极具争议的选择或人物态度，论坛迅速分裂成水火不容的两派，楼中楼连续 3～5 层高强度对线互喷，中间有人想端水结果被两边一起骂。' },
+    { name: '抓细节过度脑补', desc: '有人从一句不起眼的台词、一件小物件或一个反常的眼神里嗅出了阴谋论，引发一堆人顺着脑补越传越邪乎，也有实在人跳出来泼冷水拆台。' },
+    { name: '信息差鸡同鸭讲', desc: '好几拨人压根没看全前情或理解错了重点，各说各话、答非所问，吵了半天发现根本不在聊同一件事，懂行的人在下面急得直拍大腿。' },
+    { name: '深夜走心破防现场', desc: '这波剧情戳中了不少人的痛点或共鸣，前排还在调侃，后面画风一转开始有人真情实感地共情、破防、甚至分享起自己/身边类似的憋屈经历。' },
+    { name: '火药桶一点就着', desc: '开局气氛就带着火药味，有人护短护得离谱、有人阴阳怪气精准踩雷，几句话没说拢就直接升级成针对个人品行的混战，吃瓜群众在旁边疯狂递瓜。' },
+    { name: '反差名场面刷屏', desc: '某个角色这回合的表现实在太有反差感（或太抽象），大伙情绪上头，前排全是三五个字的纯情绪短评与复读，后面才慢慢有人缓过神来认真复盘。' },
+];
 
 // 每档的"长短评分布"：short/mid/long 三种长度各自的字数范围，mix 是三者的占比
 const LENGTH_TIERS = {
@@ -842,13 +860,16 @@ function buildTopicBlock(topic, isForum) {
 }
 
 // 当事人视角：只有剧情里实际出场的人能发言
-function buildCastBlock(isForum, castNames) {
+function buildCastBlock(isForum, castNames, extraCast = '') {
+    const extraLine = String(extraCast || '').trim()
+        ? `\n- 指定必须出场的角色：${String(extraCast).trim()}（请确保他们本轮发言）。`
+        : '';
     const hint = castNames.length
         ? `\n- 酒馆里记录的角色名：${castNames.join('、')}（如果他们在这段剧情里确实出场，可以作为发言者）。`
         : '';
     return `\n\n【发言者限定——只有故事里出场的当事人能发言】
 - 所有发言者只能是剧情片段里实际出场的角色（有名字或明确称呼的人）。严禁编造路人、网友、围观群众、旁白，或任何剧情里没有出现过的人。
-- 出场的人可能很少，甚至只有一两位：这完全没问题。一个人可以连续发很多条，对很多件事分别做出回应，也可以自己跟自己争论、前后自我反驳。不要为了凑人数而增加发言者。${hint}
+- 出场的人可能很少，甚至只有一两位：这完全没问题。一个人可以连续发很多条，对很多件事分别做出回应，也可以自己跟自己争论、前后自我反驳。不要为了凑人数而增加发言者。${hint}${extraLine}
 - 发言者的${isForum ? '网名（by 属性）' : '网名'}直接写角色的名字，不要加称号。${isForum ? '\n- 所有帖子都必须围绕这段经历本身，不要出现“世界里的其他话题”“论坛日常”这类与当事人无关的帖子。' : ''}`;
 }
 
@@ -885,30 +906,22 @@ function buildPollFormatBlock(isForum, pollOn) {
     return `\n- 【互动投票条】${where}，格式固定为单行自闭合标签：\n  <poll q="投票问题" a="选项一:64" b="选项二:29" c="选项三:7"/>\n  （2～4 个选项，属性名依次用 a、b、c、d，每个属性值写成“选项文字:初始票数”，票数为纯整数；问题和选项要紧扣本段剧情争议点，好玩、有梗、让人想投票；属性值里不要出现英文双引号和 < > 符号。）`;
 }
 
-// 构思模板：不同情况下小标题略有不同
+// v0.23.0 轻量构思模板：不再强制逐楼提纲和打卡核对，只抓“戏眼 + 人物滤镜 + 火药桶”
 function buildPlanSections(o) {
     const heads = [];
     heads.push(o.topic
-        ? ['【可讨论的角度】', '围绕话题，列出至少8个可以展开的论点、例子或反例，每条写明可以引用剧情里哪个具体细节。']
-        : ['【可讨论的细节】', '至少8条，每条写明是剧情里哪一句话/哪个动作/哪件物品，以及它能引出什么讨论。']);
-    if (o.isForum) {
-        heads.push(['【帖子策划】', '按上面的帖子分配表，为每个帖子各写一行：第几帖｜版块｜标题（要像真实论坛标题，可以标题党）｜楼主网名与身份｜楼主想说的 2～3 个要点｜这个帖子下会吵起来的点。']);
-    }
+        ? ['【戏眼抓取】', '围绕话题，挑出剧情里最能引爆争论、让人想笑或血压飙升的 2～4 个具体细节/台词/反差。']
+        : ['【戏眼抓取】', '不必面面俱到点评全篇！只挑 2～4 个最容易让人发笑、破防、吵起来或过度脑补的“戏眼”（一句逆天台词、一个尴尬动作、一处小道具或前后反差）。']);
     if (o.selves) {
-        heads.push(['【出场角色名册】', '只列剧情片段里真正出场的角色，每人一行：名字｜他在这段经历里做了什么｜他此刻的情绪与立场｜他大概会发几条。不许出现剧情里没有的人；人少没关系，一个人可以发很多条。']);
+        heads.push(['【出场角色名册】', '只列剧情片段里真正出场的角色，每人一行：名字｜此刻最真实的情绪/私心/嘴硬点｜说话语感。严禁出现剧情里没有的人；人少没关系，可以互相连环追着怼。']);
+    } else if (o.fandom) {
+        heads.push(['【人物与滤镜】', `${o.personaMin}～${o.personaMax} 位，每位一行：网名（真名）｜会用怎样的原作认知滤镜/价值观/阴影来曲解或评价眼前戏眼｜真实语感（禁贴吧化套话，该少话就少话）｜与其他角色的关系火花。`]);
     } else {
-        heads.push(['【评论者名单】', `${o.personaMin}～${o.personaMax} 位，每位一行：网名｜身份｜立场｜说话习惯｜最在意的点。要彼此差异明显，包括立场对立的人。${o.isForum ? '同一位评论者可以在不同帖子里反复出现（网名和人设要保持一致）。' : ''}`]);
-    }
-    if (o.fandom) {
-        heads.push(['【角色设定回顾】', '为每位将要发言的角色各写几句：他在原作里的身份与性格、说话的口癖、与其他发言角色的关系、此刻处在原作的哪个阶段。后面的发言必须符合这里写的设定。']);
+        heads.push(['【人物与滤镜】', `${o.personaMin}～${o.personaMax} 位，每位一行：网名｜背景与偏见｜此刻最上头的点｜说话习惯（避免千篇一律）。${o.isForum ? '同一人可在不同帖子里反复出没，保持人设一致。' : ''}`]);
     }
     heads.push(o.isForum
-        ? ['【互动线】', '每个帖子里谁会反驳谁、谁会接谁的梗、谁会把话题带偏。']
-        : ['【争论线与互动】', `至少3条会吵起来的争论线，几个跑题/玩梗/脑补点，以及${o.noReplies ? '谁会接谁的梗' : '楼中楼里谁会接谁的话'}。`]);
-    if (o.useLengthTable) {
-        heads.push(['【逐楼提纲】', '按上面的字数分配表，为每一条主楼各写一行：第几条｜网名｜针对剧情里哪个具体细节｜立场｜准备说的 2～3 个要点（长评要写出论证的层次，说清先说什么、再说什么、最后落在哪）。']);
-    }
-    heads.push(['【焦点核对】', '逐条核对上面"本次讨论焦点"是否都安排进去了，没有就补上。']);
+        ? ['【火药桶与帖子灵感】', '构想每个帖子自然长出来的切入点（允许多个帖子扎堆吐槽同一个名场面，也允许水帖歪楼），并安排 1～2 条会失控升级的楼中楼互怼线。写正文时顺着前面刚写出的回复自然接茬，不必死背提纲。']
+        : ['【火药桶与歪楼线】', `构想 1～2 条会失控升级的争论线（连续 3～5 条${o.noReplies ? '弹幕接龙' : '楼中楼互怼'}）以及 1 个意想不到的歪楼点。写正文时顺着上一楼刚说的话实时接茬，不要写成一个个孤立的读后感。`]);
     return heads;
 }
 
@@ -971,15 +984,17 @@ async function buildPrompt(story) {
     const protagonist = getProtagonistName();
     const hotOn = isForum ? !!settings.hotComments : (!!settings.hotComments && skin.hotAllowed);
     const [personaMin, personaMax] = spec.personas;
-    const angles = pickRandom(topic ? TOPIC_ANGLES : DISCUSSION_ANGLES, spec.angles);
-    const voices = pickRandom(VOICE_STYLES, 5);
+    const vibe = FORUM_VIBES[Math.floor(Math.random() * FORUM_VIBES.length)];
+    const useVoiceStyles = !fandom && !selves;
+    const voices = useVoiceStyles ? pickRandom(VOICE_STYLES, 4) : [];
     const planMin = PLAN_MIN_CHARS[settings.richness] || PLAN_MIN_CHARS.rich;
     const planFirst = settings.planFirst !== false;
+    const fandomCast = String(settings.fandomCast || '').trim().slice(0, 200);
 
     // 身份说明
     let identityText;
     if (fandom) {
-        identityText = buildFandomIdentityText(settings.fandomWork, settings.fandomSameWorld);
+        identityText = buildFandomIdentityText(settings.fandomWork, settings.fandomSameWorld, fandomCast);
     } else if (direction === 'future' && identity === 'onlookers') {
         identityText = buildOnlookersText();
     } else {
@@ -1009,25 +1024,26 @@ async function buildPrompt(story) {
 
     const protagonistBlock = buildProtagonistBlock(settings, protagonist, isForum, skin.noReplies);
     const topicBlock = buildTopicBlock(topic, isForum);
-    const castBlock = selves ? buildCastBlock(isForum, castNames) : '';
+    const castBlock = selves ? buildCastBlock(isForum, castNames, fandomCast) : '';
     const fandomBlock = fandom ? buildFandomRefBlock() : '';
-    const angleText = angles.map((a, i) => `${i + 1}. ${a}`).join('\n');
-    const voiceText = voices.map(v => `- ${v}`).join('\n');
+    const voiceSection = useVoiceStyles
+        ? `\n【可选语言质感参考——仅作灵感，按需自然混搭，不必全用】\n${voices.map(v => `- ${v}`).join('\n')}\n`
+        : '';
 
     // 公共的"严格规则"
     const rule5 = topic
         ? `大家围绕上面的“讨论话题”展开，剧情只作背景和论据。`
         : (isForum
             ? (selves
-                ? '所有帖子都直接围绕这段经历中真正发生的事件、人物行为和结果。'
-                : '大约六成的帖子直接围绕这段剧情中真正发生的事件、人物行为和结果；其余帖子是这个世界里与之相关的其他话题或论坛日常，要和这个世界观相容。')
-            : '评论重点放在这段剧情中真正发生的事件、人物行为和结果。');
+                ? '所有帖子都直接围绕这段经历里的具体事件、人物行为或情绪余波。'
+                : '帖子主题由本段剧情自然长出来——允许好几个帖子扎堆吐槽同一个名场面，也可以穿插一两个贴合世界观的歪楼水帖或八卦，不要硬凑“一考据一科普一复盘”的固定套路。')
+            : '评论从这段剧情里最抓人的地方切入，不必强求把整段剧情面面俱到全点评一遍。');
     const rule6 = selves
         ? '发言者只能是剧情里出场的当事人（见“发言者限定”）。'
-        : '除非身份设定限定了发言者的范围，否则发言者之间身份要有明显差异。';
+        : '除非身份设定限定了发言者的范围，否则发言者之间身份、立场与脾气要有明显反差。';
     const who = isForum ? '帖子和评论' : '评论';
 
-    // 计划 / 格式 / 数量
+    // 计划 / 格式 / 数量（v0.23.0：取消死板的逐楼字数表与固定7帖型，改为宏观自然节奏）
     let planOpts = { planFirst, planMin, isForum, topic: !!topic, selves, fandom, personaMin, personaMax, noReplies: skin.noReplies, useLengthTable: false };
     let formatBlock;
     let quantityBlock;
@@ -1037,41 +1053,35 @@ async function buildPrompt(story) {
     if (isForum) {
         const f = FORUM_SPECS[settings.richness] || FORUM_SPECS.rich;
         const postCount = randInt(f.posts[0], f.posts[1]);
-        const table = buildPostTable(postCount, settings.richness, topic ? 'topic' : (selves ? 'plot' : 'mixed'));
         formatBlock = buildForumFormatBlock(hotOn) + buildPollFormatBlock(true, pollOn);
-        quantityBlock = `【数量与分配】
-- 生成 ${postCount} 个帖子。下面是程序随机分配的帖子分配表，请严格按表写：类型、热度、楼主正文字数、回复条数都要达到，标"热帖"的要热闹（回复多、有人吵起来），标"冷帖"的就是没几个人理。每个帖子的回复要有长有短，不要都是一两句话。帖子的先后顺序就按表里的顺序。
-${table}`;
+        quantityBlock = `【数量与自然节奏】
+- 生成 ${postCount} 个帖子。冷热要自然拉开：1～2 个最容易吵起来或最好笑的做成热帖（回复 ${f.comments[0] + 2}～${f.comments[1] + 2} 条，里面要有连续 3～5 层的高强度楼中楼互怼），其余普通帖 2～5 条回复，也可以夹 1 个没人理的冷帖（0～2 条回复）。
+- 帖型完全自由生长，彻底抛弃固定的“事件/考据/吐槽/预测/复盘”配额表。楼主正文和回复长短全凭情绪决定：有的楼主就发两句话带个问号甩出来，有的情绪上头洋洋洒洒写一大段。`;
         reminder = '（格式提醒：全部内容必须用 <post>…</post> 包住每个帖子，帖子里用 <title>、<body> 和 <c>…</c> 标签，不要改成别的写法，不要写到中途换成“网名：内容”这样的格式。）';
         closing = '【观察者论坛】';
-        lastPromptMeta = { mode: 'forum', postCount, postTable: table };
+        lastPromptMeta = { mode: 'forum', postCount, postTable: '' };
     } else {
         const floorMin = Math.max(5, Math.round(spec.floors[0] * skin.floorMul));
         const floorMax = Math.max(floorMin, Math.round(spec.floors[1] * skin.floorMul));
-        const replyMin = skin.noReplies ? 0 : Math.max(1, Math.round(spec.replies[0] * skin.replyMul));
+        const replyMin = skin.noReplies ? 0 : Math.max(2, Math.round(spec.replies[0] * skin.replyMul));
         const replyMax = skin.noReplies ? 0 : Math.max(replyMin, Math.round(spec.replies[1] * skin.replyMul));
-        const floorCount = randInt(floorMin, floorMax); // 这一次具体要写多少条主楼，由代码定，不让AI自己挑
+        const floorCount = randInt(floorMin, floorMax);
         const replyCount = skin.noReplies ? 0 : randInt(replyMin, replyMax);
-        const useLengthTable = !skin.lengthText;
-        const lengthTable = useLengthTable ? buildLengthTable(floorCount, settings.richness) : '';
-        planOpts = { ...planOpts, useLengthTable };
         formatBlock = buildThreadFormatBlock(skin, hotOn) + buildPollFormatBlock(false, pollOn);
-        quantityBlock = `【数量与长度】
-- 生成 ${floorCount} 条主楼评论${skin.noReplies ? '' : `；另外再写 ${replyCount} 条左右的楼中楼跟帖（跟帖不算在主楼数量里）`}。
-${useLengthTable
-    ? `- 下面是程序随机分配的字数分配表，请严格按表写每一条主楼：标"长评"的必须真的写到约定字数（有具体论证、细节、前因后果，不能用一两句话敷衍），只有标"短评"的才可以一两句话。主楼的发布顺序就按表里的顺序。
-${lengthTable}
-- 跟帖以一两句话为主（20～80字），其中 1～2 条可以展开写（100～200字）。`
-    : `- 字数安排：${skin.lengthText}。`}`;
+        quantityBlock = `【数量与自然节奏】
+- 生成约 ${floorCount} 条主楼评论${skin.noReplies ? '' : `，另外穿插约 ${replyCount} 条楼中楼跟帖（跟帖不算在主楼数里）`}。
+${skin.lengthText
+    ? `- 字数安排：${skin.lengthText}。`
+    : `- 拒绝均匀写作文！长短全凭真实情绪自然起伏：允许出现三五个字的纯情绪短评/复读（如“？”“笑死”“不是哥们”“这就完了？”），也允许真正情绪上头、懂行或破防的人突然爆发写一段 150～350 字的暴论或真情实感，千万别为了凑字数把一句话能说完的吐槽强行扩成小作文。`}`;
         reminder = '（格式提醒：论坛正文必须全部用 <c n=… by=…>…</c> 标签写，不要改成别的写法，不要写到中途换成“网名：内容”这样的格式。）';
         closing = '【观察者评论】';
-        lastPromptMeta = { mode: 'thread', floorCount, replyCount, lengthTable: useLengthTable ? lengthTable : '' };
+        lastPromptMeta = { mode: 'thread', floorCount, replyCount, lengthTable: '' };
     }
 
     const plan = buildPlanBlock(planOpts);
     Object.assign(lastPromptMeta, {
         richness: settings.richness, storyChars: story.length, planMin, personaMin, personaMax,
-        angles: angles.slice(), voices: voices.slice(), planHeadings: plan.headings,
+        vibe: vibe.name, fandomCast, voices: voices.slice(), planHeadings: plan.headings,
         selves, topic, fandom, pollOn, easterEgg: egg.name || '', dbSummaryChars: dbSummaryText.length,
     });
 
@@ -1097,7 +1107,7 @@ ${intro}
 1. 这不是主线续写，不得继续当前剧情。
 2. 这${isForum ? '个论坛' : '些评论'}不会被当前任何角色看到，不得改变当前世界状态。
 3. 不得把${who}中的推测当成事实，也不得凭空补充关键剧情${isForum ? '；传闻、八卦必须明确标出是传闻' : ''}。
-4. 可以出现误解、争论、玩梗、不同立场；发言者可以理解错，但不要让所有人都同一种看法。
+4. 可以出现误解、争论、玩梗、偏心、不同立场；不要全员理中客，也不要所有人同一种看法。
 5. ${rule5}
 6. ${rule6}
 7. 不要出现"作为AI""提示词""主线"等元话语。
@@ -1107,19 +1117,15 @@ ${IMMERSION_BLOCK}${topicBlock}${castBlock}
 
 ${quantityBlock}
 
-【质量要求——避免千篇一律】
-${isForum ? '- 每个帖子的标题要像真实论坛里会有的标题，各不相同，不要都是"关于……的讨论"。\n' : ''}- 每${isForum ? '个帖子和回复' : '条评论'}至少抓住一个具体细节（人名、物品、台词、动作、数字、地点），不要空泛地评价。
-- 不要每条都走"先复述剧情→再表态→再总结升华"的三段式；不要用"这或许就是……""这正是……的意义"这类金句或升华来收尾；少用排比、对仗这类整齐的句子。
-- 每位发言者要有自己的说话习惯、关心的点和立场，不要所有人用同样的句式和语气。
-${isForum ? '- 帖子下面要有互动：有人点名反驳、有人接梗、有人被带偏，还可以出现回复回复。' : (skin.noReplies ? '- 评论者之间要有呼应：有人接梗、有人跟风复读、有人被带偏。' : '- 评论者之间要有互动：有人点名反驳、有人接梗、有人被带偏。热门楼层可以有 2～4 条跟帖，还可以出现跟帖回复跟帖；冷门楼层可以没人理。')}
-- 同一个开头词或口头禅，整个论坛里最多出现两次。
-- 像真人打字：允许跑题、半截话、反问、省略号，但不要刻意卖弄。${protagonistBlock}
+【本轮社区氛围主基调——让整个社区呈现出这一种鲜明生态，而非大杂烩】
+▶ ${vibe.name}：${vibe.desc}
 
-【本次讨论焦点——由程序随机指定，务必每一条都有人谈到】
-${angleText}
-
-【本次语言风格参考——挑几种分配给不同发言者，按身份适配，不必全用】
-${voiceText}
+【活人感与反八股红线——像真的活人社区，不像 AI 写的读后感】
+${isForum ? '- 帖子标题要像活人随手打出来的（情绪化、标题党、吐槽、半截话都行），严禁“关于……的讨论/分析/复盘”这种论文式标题。\n' : ''}- 允许注意力极度不均衡：大家完全可以无视正经大事，全员盯着某个尴尬停顿、某句没情商的话或一件小物件狂刷；允许有人压根没看懂前情就瞎插嘴，然后被楼下骂醒。
+- 严禁论坛 AI 八股套话：禁止出现“楼上说得对，但是……”“有一说一”“从客观角度来看”“细思极恐”“这波操作直接封神”“前排吃瓜”“理性讨论”“课代表总结一下”“不得不说”“这或许就是……”等陈词滥调；严禁每条都走“先复述剧情→再表态→再升华”的三段式，少用排比对仗。
+${isForum ? '- 做出真实交互：热帖里要有双人或三人连续 3～5 条追着吵的楼中楼、答非所问、或者有人试图端水结果被两边一起骂。' : (skin.noReplies ? '- 弹幕要有真实刷屏感：有人带头起哄、有人复读、有人打问号、有人被带偏。' : '- 做出真实交互：安排 1～2 处连续 3～5 条高强度互怼的楼中楼，有人答非所问、有人翻旧账、有人端水被两边一起喷，打破“一人礼貌说一句”的假感。')}
+- 像真人打字：允许只发标点、半截话、口语停顿、打字不讲章法，但每一条都要带出具体细节或鲜明情绪。${protagonistBlock}
+${voiceSection}
 
 ${formatBlock}${egg.text}
 ${worldInfoBlock}${dbSummaryBlock}
@@ -1134,7 +1140,7 @@ ${tail}`;
 // 模型有没有输出"思考"字段、怎么结束的、构思写了多少、正文写了多少、实际字数和分配表差多少……
 // 表现好和表现差的时候各复制一份发出来对比，就能看出区别在哪。
 // 报告里不含API密钥；默认不含提示词全文和剧情原文（在设置里可以选择包含）。
-const PLUGIN_VERSION = '0.22.0';
+const PLUGIN_VERSION = '0.23.0';
 const DIAG_STORE_KEY = 'future_observer_diag_reports';
 const DIAG_MAX_REPORTS = 6;
 let lastPromptMeta = null; // buildPrompt 每次会把"这次随机抽到了什么"记在这里
@@ -1331,7 +1337,7 @@ function buildDiagnosticReport(info) {
     push('');
 
     push('【提示词里这次随机抽到的内容】');
-    push(`视角：${s.timeDirection}:${s.identity}    讨论话题：${m.topic || '(无)'}    当事人限定：${m.selves ? '是' : '否'}    投票条：${s.pollEnabled ? '开' : '关'}    随机彩蛋：${m.easterEgg || (s.easterEggEnabled !== false ? '未触发(8%)' : '已关闭')}`);
+    push(`视角：${s.timeDirection}:${s.identity}    本轮氛围基调：${m.vibe || '(无)'}    指定角色：${m.fandomCast || '(自动)'}    讨论话题：${m.topic || '(无)'}    投票条：${s.pollEnabled ? '开' : '关'}    随机彩蛋：${m.easterEgg || (s.easterEggEnabled !== false ? '未触发(8%)' : '已关闭')}`);
     push(`剧情原文字数：${m.storyChars ?? '?'}    数据库纪要字数：${m.dbSummaryChars ?? 0}    构思最少字数要求：${m.planMin ?? '?'}    评论者人数要求：${m.personaMin ?? '?'}～${m.personaMax ?? '?'}`);
     if (m.angles) push(`讨论焦点：\n${m.angles.map((a, i) => `  ${i + 1}. ${a}`).join('\n')}`);
     if (m.voices) push(`语言风格：${m.voices.join('；')}`);
@@ -2536,16 +2542,71 @@ function postHotScore(p) {
     return (Number.isFinite(p.likes) ? p.likes : 0) + p.count * 8;
 }
 
-// 记录玩家点过的投票选项（按投票问题做 key，仅存内存，切换帖子列表/详情时不丢）
+// 记录玩家点过的投票选项与楼层点赞（仅存内存，切换帖子列表/详情时不丢）
 const pollVoteState = {};
+const floorLikeState = {};
 
 function pollKeyOf(poll) {
     return `${poll.question}||${poll.options.map(o => o.label).join('|')}`;
 }
 
-// 渲染用的一组小工具
+function hashStr(str) {
+    let h = 2166136261;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
+
+// 渲染用的一组小工具（v0.23.0 社区视觉增强：首字头像、同人真名胶囊、虚拟小尾巴、全楼可点赞、河蟹折叠条）
 function makeRenderHelpers(settings, protagonist, protagonistOn) {
     const H = {};
+    const dir = settings.timeDirection || 'future';
+    const isFandom = dir === 'otherworld' && settings.identity === 'fandom';
+
+    const TAIL_CLIENTS = {
+        past: ['旧历手札', '飞鸽传书', '茶馆留墨', '石板刻录'],
+        present: ['实时终端', '同频客户端', '现场快讯', '局域网直连'],
+        future: ['跨纪元终端', '星网客户端', '史料回放仪', '全息终端'],
+        otherworld: ['隔壁片场', '位面投影', '异界转播站', '星界终端'],
+    };
+    const TAIL_TIMES = ['刚刚', '1分钟前', '2分钟前', '3分钟前', '5分钟前', '8分钟前', '12分钟前', '19分钟前'];
+
+    H.avatarHtml = (name, small = false) => {
+        const clean = String(name || '匿').replace(/^[【\[（(「『\s]+/, '').trim();
+        const ch = Array.from(clean)[0] || '匿';
+        const hue = hashStr(clean) % 360;
+        const bg = `hsl(${hue}, 44%, 44%)`;
+        return `<span class="fo-avatar${small ? ' is-sm' : ''}" style="background:${bg}">${escapeHtml(ch)}</span>`;
+    };
+
+    H.authorHtml = (name) => {
+        const raw = String(name || '匿名').trim();
+        if (isFandom) {
+            const m = raw.match(/^(.+?)[（(]([^）)]+)[）)]$/);
+            if (m && m[1].trim() && m[2].trim()) {
+                return `<span class="future-observer-name">${escapeHtml(m[1].trim())}</span><span class="fo-canon-tag">${escapeHtml(m[2].trim())}</span>`;
+            }
+        }
+        return `<span class="future-observer-name">${escapeHtml(raw)}</span>`;
+    };
+
+    H.contentHtml = (text) => {
+        let html = escapeHtml(text || '');
+        html = html.replace(/\[该楼层因违反社区规范已被折叠\]/g, '<span class="fo-censored-bar">🚫 该楼层因违反社区规范已被折叠</span>');
+        return html;
+    };
+
+    H.metaTailHtml = (item, idx = 0) => {
+        const clients = TAIL_CLIENTS[dir] || TAIL_CLIENTS.future;
+        const seed = hashStr(`${item.name || ''}|${item.num ?? idx}|${(item.content || '').slice(0, 12)}`);
+        const client = clients[seed % clients.length];
+        const ago = TAIL_TIMES[(seed >>> 4) % TAIL_TIMES.length];
+        return `<span class="fo-meta-tail">来自 ${client} · ${ago}</span>`;
+    };
+
     H.noticesHtml = (notices) => {
         if (!Array.isArray(notices) || !notices.length) return '';
         return notices.map(txt =>
@@ -2577,29 +2638,39 @@ function makeRenderHelpers(settings, protagonist, protagonistOn) {
                 + '</div>';
         }).join('');
     };
-    H.likesHtml = (item) => (Number.isFinite(item.likes)
-        ? `<span class="future-observer-likes">👍 ${escapeHtml(formatLikes(item.likes))}</span>` : '');
+    H.likesHtml = (item, keyPrefix = 'c') => {
+        const base = Number.isFinite(item.likes) ? item.likes : 0;
+        const lKey = `${keyPrefix}:${item.num ?? ''}:${item.name || ''}:${(item.content || item.title || '').slice(0, 16)}`;
+        const liked = !!floorLikeState[lKey];
+        const shown = base + (liked ? 1 : 0);
+        const label = shown > 0 ? formatLikes(shown) : '';
+        return `<button type="button" class="fo-like-btn${liked ? ' is-liked' : ''}" data-fo-like-key="${escapeHtml(lKey)}" data-fo-like-base="${base}" title="点个赞">`
+            + `👍${label ? ` <span class="fo-like-num">${escapeHtml(label)}</span>` : '<span class="fo-like-num"></span>'}</button>`;
+    };
     H.isMe = (item) => protagonistOn && isProtagonistName(item.name, protagonist);
     H.meBadge = (item) => (H.isMe(item) ? '<span class="future-observer-chip future-observer-chip-small">主角</span>' : '');
     H.meClass = (item) => (H.isMe(item) ? ' is-protagonist' : '');
 
     // 树形：主楼 + 挂在下面的跟帖（论坛楼层 / 新闻评论区 / 帖子详情页共用）
     H.treeHtml = (thread, hotEnabled) => {
-        const renderRoot = (root, hot) => {
+        const renderRoot = (root, hot, idx) => {
             let h = `<div class="future-observer-floor${hot ? ' is-hot' : ''}${H.meClass(root)}">`
                 + '<div class="future-observer-floor-head">'
+                + H.avatarHtml(root.name)
                 + (hot ? '<span class="future-observer-hot-badge">🔥</span>' : '')
-                + `<span class="future-observer-name">${escapeHtml(root.name)}</span>${H.meBadge(root)}`
-                + `${H.likesHtml(root)}<span class="future-observer-num">${escapeHtml(floorLabel(root))}</span></div>`
-                + `<div class="future-observer-text">${escapeHtml(root.content)}</div>`;
+                + `${H.authorHtml(root.name)}${H.meBadge(root)}`
+                + `<span class="future-observer-num">${escapeHtml(floorLabel(root))}</span></div>`
+                + `<div class="future-observer-text">${H.contentHtml(root.content)}</div>`
+                + `<div class="fo-floor-foot">${H.metaTailHtml(root, idx)}${H.likesHtml(root, 'r')}</div>`;
             if (root.children.length) {
                 h += '<div class="future-observer-replies">';
-                for (const child of root.children) {
+                for (let ci = 0; ci < root.children.length; ci++) {
+                    const child = root.children[ci];
                     h += `<div class="future-observer-reply${H.meClass(child)}">`
-                        + `<div class="future-observer-reply-head"><span class="future-observer-name">${escapeHtml(child.name)}</span>${H.meBadge(child)}`
-                        + (child.replyToName ? `<span class="future-observer-reply-to">回复 ${escapeHtml(child.replyToName)}</span>` : '')
-                        + `${H.likesHtml(child)}<span class="future-observer-num">${escapeHtml(floorLabel(child))}</span></div>`
-                        + `<div class="future-observer-text">${escapeHtml(child.content)}</div></div>`;
+                        + `<div class="future-observer-reply-head">${H.avatarHtml(child.name, true)}${H.authorHtml(child.name)}${H.meBadge(child)}`
+                        + (child.replyToName ? `<span class="future-observer-reply-to">回复 ${escapeHtml(baseName(child.replyToName))}</span>` : '')
+                        + `${H.likesHtml(child, 's')}<span class="future-observer-num">${escapeHtml(floorLabel(child))}</span></div>`
+                        + `<div class="future-observer-text">${H.contentHtml(child.content)}</div></div>`;
                 }
                 h += '</div>';
             }
@@ -2611,11 +2682,11 @@ function makeRenderHelpers(settings, protagonist, protagonistOn) {
         if (hotRoots.length) {
             const hotSet = new Set(hotRoots);
             html += '<div class="future-observer-group-title">🔥 热评</div>';
-            for (const root of hotRoots) html += renderRoot(root, true);
+            hotRoots.forEach((root, idx) => { html += renderRoot(root, true, idx); });
             html += '<div class="future-observer-group-title">全部评论</div>';
-            for (const root of thread.roots) if (!hotSet.has(root)) html += renderRoot(root, false);
+            thread.roots.forEach((root, idx) => { if (!hotSet.has(root)) html += renderRoot(root, false, idx); });
         } else {
-            for (const root of thread.roots) html += renderRoot(root, false);
+            thread.roots.forEach((root, idx) => { html += renderRoot(root, false, idx); });
         }
         return html;
     };
@@ -2624,11 +2695,11 @@ function makeRenderHelpers(settings, protagonist, protagonistOn) {
         let html = '';
         for (const item of thread.flat) {
             html += `<div class="future-observer-msg${H.meClass(item)}">`
-                + `<div class="future-observer-msg-name">${escapeHtml(item.name)}${H.meBadge(item)}</div>`
+                + `<div class="future-observer-msg-name">${H.avatarHtml(item.name, true)}${H.authorHtml(item.name)}${H.meBadge(item)}</div>`
                 + '<div class="future-observer-bubble">'
                 + (item.kind === 'reply' && item.target
-                    ? `<div class="future-observer-quote">↩ ${escapeHtml(item.target.name)}：${escapeHtml(snippet(item.target.content, 24))}</div>` : '')
-                + `<div class="future-observer-text">${escapeHtml(item.content)}</div></div></div>`;
+                    ? `<div class="future-observer-quote">↩ ${escapeHtml(baseName(item.target.name))}：${escapeHtml(snippet(item.target.content, 24))}</div>` : '')
+                + `<div class="future-observer-text">${H.contentHtml(item.content)}</div></div></div>`;
         }
         return html;
     };
@@ -2637,7 +2708,7 @@ function makeRenderHelpers(settings, protagonist, protagonistOn) {
         let html = '';
         for (const item of thread.flat) {
             html += `<div class="future-observer-danmaku-item${H.meClass(item)}">`
-                + `<span class="future-observer-danmaku-text">${escapeHtml(item.content)}</span>`
+                + `<span class="future-observer-danmaku-text">${H.contentHtml(item.content)}</span>`
                 + `<span class="future-observer-danmaku-name">${escapeHtml(item.name)}</span></div>`;
         }
         return html;
@@ -2656,10 +2727,11 @@ function renderForumHtml(parsed, H, postIdx, settings, streaming) {
             + `<span class="future-observer-postbar-title">${escapeHtml(snippet(p.title || p.body, 30))}</span></div>`
             + '<div class="future-observer-posthead">'
             + '<div class="future-observer-posthead-top">'
+            + H.avatarHtml(p.name)
             + (p.board ? `<span class="future-observer-chip future-observer-chip-small">${escapeHtml(p.board)}</span>` : '')
-            + `<span class="future-observer-name">${escapeHtml(p.name)}</span>${H.meBadge(p)}${H.likesHtml(p)}</div>`
+            + `${H.authorHtml(p.name)}${H.meBadge(p)}${H.likesHtml(p, 'pd')}</div>`
             + `<div class="future-observer-posttitle">${escapeHtml(p.title || snippet(p.body, 24))}</div>`
-            + (p.body ? `<div class="future-observer-text">${escapeHtml(p.body)}</div>` : '')
+            + (p.body ? `<div class="future-observer-text">${H.contentHtml(p.body)}</div>` : '')
             + '</div>'
             + H.pollsHtml(p.polls);
         h += p.count
@@ -2687,8 +2759,9 @@ function renderForumHtml(parsed, H, postIdx, settings, streaming) {
             + `<div class="future-observer-postcard-title">${escapeHtml(p.title || snippet(p.body, 24) || '（无标题）')}</div>`
             + (p.body ? `<div class="future-observer-postcard-snippet">${escapeHtml(snippet(p.body, 70))}</div>` : '')
             + '<div class="future-observer-postcard-meta">'
-            + `<span class="future-observer-name">${escapeHtml(p.name)}</span>${H.meBadge(p)}`
-            + `${H.likesHtml(p)}<span class="future-observer-comments-count">💬 ${p.count}</span></div></div>`;
+            + H.avatarHtml(p.name, true)
+            + `${H.authorHtml(p.name)}${H.meBadge(p)}`
+            + `<span class="future-observer-comments-count">💬 ${p.count}</span></div></div>`;
     };
 
     let h = '<div class="future-observer-feed future-observer-postlist">' + H.noticesHtml(parsed.notices) + H.pollsHtml(parsed.polls);
@@ -2974,9 +3047,18 @@ function appendResultExtras($box) {
 let currentRun = null;
 const CANCELLED = Symbol('cancelled');
 
+let fabDoneTimer = null;
 function setRunningUI(running) {
     $('.future-observer-generate-btn').prop('disabled', running).text(running ? '观测中…' : '🔭 生成评论区');
     $('.future-observer-cancel-btn').toggle(running);
+    const $fab = $('#future-observer-fab');
+    if (running) {
+        if (fabDoneTimer) { clearTimeout(fabDoneTimer); fabDoneTimer = null; }
+        $fab.removeClass('is-done').addClass('is-running');
+    } else if ($fab.hasClass('is-running')) {
+        $fab.removeClass('is-running').addClass('is-done');
+        fabDoneTimer = setTimeout(() => { $fab.removeClass('is-done'); fabDoneTimer = null; }, 2600);
+    }
 }
 
 // 取消 = 停止并保留已经写好的部分（只有自定义API的流式输出才有"已写好的部分"）
@@ -3086,7 +3168,7 @@ async function generateObservation() {
         });
     };
 
-    setOptionsOpen(false); // 一点生成就把选项折叠起来，把空间让给评论区
+    switchConsoleTab('feed'); // 一点生成就切回观测台，把空间让给评论区
     setRunningUI(true);
     resultBoxes.text('🔭 正在观察……');
 
@@ -3296,7 +3378,11 @@ function syncControlsFromSettings() {
     $('#future-observer-worldinfo-toggle').prop('checked', settings.worldInfoEnabled !== false);
     $('#future-observer-dbsummary-toggle').prop('checked', settings.dbSummaryEnabled !== false);
     $('#future-observer-dbsummary-maxchars').val(Number(settings.dbSummaryMaxChars) || 5000);
-    $('.future-observer-theme-select').val(THEME_NAMES.includes(settings.theme) ? settings.theme : 'aurora');
+    const activeTheme = THEME_NAMES.includes(settings.theme) ? settings.theme : 'aurora';
+    $('.future-observer-theme-select').val(activeTheme);
+    $('.fo-theme-card').each(function () {
+        $(this).toggleClass('is-active', $(this).attr('data-fo-theme') === activeTheme);
+    });
     $('#future-observer-diag-fullprompt').prop('checked', !!settings.diagFullPrompt);
     refreshDiagUI();
 
@@ -3324,13 +3410,17 @@ function syncControlsFromSettings() {
     applyPopupTheme();
     refreshHistoryNav();
 
-    // 只有"异世界·同人模式"才显示作品名输入框和"同一个世界"勾选框（目前只放在悬浮球弹窗里）
     const showFandomInput = settings.timeDirection === 'otherworld' && settings.identity === 'fandom';
+    const showCastInput = showFandomInput || (settings.identity === 'selves' && settings.timeDirection !== 'otherworld');
     $('#future-observer-fandom-work').val(settings.fandomWork || '');
     $('#future-observer-fandom-work-wrap').toggle(showFandomInput);
     $('#future-observer-fandom-history-list').hide();
-    $('#future-observer-fandom-sameworld').prop('checked', !!settings.fandomSameWorld).closest('label').toggle(showFandomInput);
+    $('#future-observer-fandom-sameworld').prop('checked', !!settings.fandomSameWorld).closest('.fo-switch-row').toggle(showFandomInput);
+    $('#future-observer-fandom-cast').val(settings.fandomCast || '');
+    $('#future-observer-fandom-cast-wrap').toggle(showCastInput);
+    $('#future-observer-fandom-card').toggle(showCastInput);
     renderOptionChips();
+    updateConsoleStatusPill();
 
     $('#future-observer-customapi-toggle').prop('checked', !!settings.customApi?.enabled);
     $('#future-observer-customapi-fields').toggle(!!settings.customApi?.enabled);
@@ -3449,13 +3539,14 @@ function bindSharedControls() {
         const settings = getSettings();
         settings.fandomWork = '';
         settings.fandomSameWorld = false;
+        settings.fandomCast = '';
         saveSettings();
         syncControlsFromSettings();
-        toastr.info('作品名 / 穿越世界已重置。', '观察者论坛');
+        toastr.info('作品名 / 穿越世界 / 指定角色已重置。', '观察者论坛');
     });
 
-    $(document).off('click.futureObserverOptionsToggle').on('click.futureObserverOptionsToggle', '#future-observer-options-toggle, #future-observer-chips', function () {
-        setOptionsOpen(!$('#future-observer-optionspanel').is(':visible'));
+    $(document).off('click.futureObserverOptionsToggle').on('click.futureObserverOptionsToggle', '#future-observer-chips', function () {
+        switchConsoleTab('play');
     });
 
     $(document).off('change.futureObserverRichness').on('change.futureObserverRichness', '.future-observer-richness-select', function () {
@@ -3643,6 +3734,7 @@ function bindSharedControls() {
         settings.customApi.model = picked;
         $('#future-observer-customapi-model').val(picked);
         saveSettings();
+        updateConsoleStatusPill();
     });
 
     $(document).off('click.futureObserverHistoryPrev').on('click.futureObserverHistoryPrev', '.future-observer-history-prev', function () {
@@ -3657,81 +3749,129 @@ function bindSharedControls() {
         showHistoryAt(scopeKey, idx);
     });
 
-    $('#future-observer-count').off('change').on('change', function () {
+    // v0.23.0：统一使用事件委托，确保控制台弹窗与扩展抽屉控件全部实时响应
+    $(document).off('click.foOpenConsole').on('click.foOpenConsole', '#future-observer-open-console', function () {
+        openConsolePopup('feed');
+    });
+
+    $(document).off('click.foTab').on('click.foTab', '.fo-tab-btn', function () {
+        switchConsoleTab(String($(this).attr('data-fo-tab') || 'feed'));
+    });
+
+    $(document).off('click.foThemeCard').on('click.foThemeCard', '.fo-theme-card', function () {
+        const v = String($(this).attr('data-fo-theme') || 'aurora');
+        const settings = getSettings();
+        settings.theme = THEME_NAMES.includes(v) ? v : 'aurora';
+        saveSettings();
+        syncControlsFromSettings();
+    });
+
+    $(document).off('click.foKeyEye').on('click.foKeyEye', '#future-observer-key-eye', function () {
+        const $inp = $('#future-observer-customapi-key');
+        const isPwd = $inp.attr('type') === 'password';
+        $inp.attr('type', isPwd ? 'text' : 'password');
+        $(this).text(isPwd ? '🙈' : '👁');
+    });
+
+    $(document).off('click.foLikeBtn').on('click.foLikeBtn', '.fo-like-btn', function (e) {
+        e.stopPropagation();
+        const $btn = $(this);
+        const key = String($btn.attr('data-fo-like-key') || '');
+        const base = Number($btn.attr('data-fo-like-base')) || 0;
+        if (!key) return;
+        const next = !floorLikeState[key];
+        floorLikeState[key] = next;
+        const shown = base + (next ? 1 : 0);
+        $btn.toggleClass('is-liked', next);
+        $btn.find('.fo-like-num').text(shown > 0 ? ' ' + formatLikes(shown) : '');
+        if (next) {
+            $btn.removeClass('is-pop');
+            void $btn[0].offsetWidth;
+            $btn.addClass('is-pop');
+        }
+    });
+
+    $(document).off('change.foFandomCast').on('change.foFandomCast', '#future-observer-fandom-cast', function () {
+        const settings = getSettings();
+        settings.fandomCast = String($(this).val() || '').trim().slice(0, 200);
+        saveSettings();
+        renderOptionChips();
+    });
+
+    $(document).off('change.foCount').on('change.foCount', '#future-observer-count', function () {
         const settings = getSettings();
         settings.messageCount = Math.max(1, Math.min(100, Number($(this).val()) || 10));
         $(this).val(settings.messageCount);
         saveSettings();
     });
 
-    $('#future-observer-aionly-toggle').off('change').on('change', function () {
+    $(document).off('change.foAiOnly').on('change.foAiOnly', '#future-observer-aionly-toggle', function () {
         const settings = getSettings();
         settings.aiOnly = $(this).is(':checked');
         saveSettings();
     });
 
-    $('#future-observer-stripoptions-toggle').off('change').on('change', function () {
+    $(document).off('change.foStrip').on('change.foStrip', '#future-observer-stripoptions-toggle', function () {
         const settings = getSettings();
         settings.stripOptions = $(this).is(':checked');
         saveSettings();
     });
 
-    $('#future-observer-maxchars').off('change').on('change', function () {
+    $(document).off('change.foMaxChars').on('change.foMaxChars', '#future-observer-maxchars', function () {
         const settings = getSettings();
         settings.maxChars = Math.max(2000, Math.min(100000, Number($(this).val()) || 14000));
         $(this).val(settings.maxChars);
         saveSettings();
     });
 
-    $('#future-observer-fab-toggle').off('change').on('change', function () {
+    $(document).off('change.foFabToggle').on('change.foFabToggle', '#future-observer-fab-toggle', function () {
         const settings = getSettings();
         settings.fabEnabled = $(this).is(':checked');
         saveSettings();
         applyFabVisibility();
     });
 
-    $('#future-observer-worldinfo-toggle').off('change').on('change', function () {
+    $(document).off('change.foWiToggle').on('change.foWiToggle', '#future-observer-worldinfo-toggle', function () {
         const settings = getSettings();
         settings.worldInfoEnabled = $(this).is(':checked');
         saveSettings();
     });
 
-    $('#future-observer-dbsummary-toggle').off('change').on('change', function () {
+    $(document).off('change.foDbToggle').on('change.foDbToggle', '#future-observer-dbsummary-toggle', function () {
         const settings = getSettings();
         settings.dbSummaryEnabled = $(this).is(':checked');
         saveSettings();
+        updateConsoleStatusPill();
     });
 
-    $('#future-observer-dbsummary-maxchars').off('change').on('change', function () {
+    $(document).off('change.foDbMax').on('change.foDbMax', '#future-observer-dbsummary-maxchars', function () {
         const settings = getSettings();
         settings.dbSummaryMaxChars = Math.max(500, Math.min(20000, Math.floor(Number($(this).val()) || 5000)));
         $(this).val(settings.dbSummaryMaxChars);
         saveSettings();
     });
 
-    // 这两个控件是在悬浮球弹窗里，弹窗创建的时机比这里晚，
-    // 所以必须用事件委托（绑定在document上，实际点击时才去找目标元素），
-    // 不能像上面那样直接对着当前还不存在的元素 $('#id').on(...)，否则绑定会静默失效。
-    $('#future-observer-customapi-toggle').off('change').on('change', function () {
+    $(document).off('change.foApiToggle').on('change.foApiToggle', '#future-observer-customapi-toggle', function () {
         const settings = getSettings();
         settings.customApi.enabled = $(this).is(':checked');
         saveSettings();
         $('#future-observer-customapi-fields').toggle(settings.customApi.enabled);
+        updateConsoleStatusPill();
     });
 
-    $('#future-observer-customapi-endpoint').off('change').on('change', function () {
+    $(document).off('change.foApiEndpoint').on('change.foApiEndpoint', '#future-observer-customapi-endpoint', function () {
         const settings = getSettings();
         settings.customApi.endpoint = String($(this).val()).trim();
         saveSettings();
     });
 
-    $('#future-observer-customapi-key').off('change').on('change', function () {
+    $(document).off('change.foApiKey').on('change.foApiKey', '#future-observer-customapi-key', function () {
         const settings = getSettings();
         settings.customApi.apiKey = String($(this).val()).trim();
         saveSettings();
     });
 
-    $('#future-observer-customapi-extra').off('change').on('change', function () {
+    $(document).off('change.foApiExtra').on('change.foApiExtra', '#future-observer-customapi-extra', function () {
         const settings = getSettings();
         const text = String($(this).val() || '').trim();
         if (text) {
@@ -3746,39 +3886,41 @@ function bindSharedControls() {
         saveSettings();
     });
 
-    $('#future-observer-customapi-model').off('change').on('change', function () {
+    $(document).off('change.foApiModel').on('change.foApiModel', '#future-observer-customapi-model', function () {
         const settings = getSettings();
         settings.customApi.model = String($(this).val()).trim();
         saveSettings();
-        renderCustomApiModelSelect(); // 手动改了模型名，下拉框也跟着同步选中状态
+        renderCustomApiModelSelect();
+        updateConsoleStatusPill();
     });
 
-    $('#future-observer-customapi-antitruncate').off('change').on('change', function () {
+    $(document).off('change.foApiAntiTrunc').on('change.foApiAntiTrunc', '#future-observer-customapi-antitruncate', function () {
         const settings = getSettings();
         settings.customApi.antiTruncate = $(this).is(':checked');
         saveSettings();
     });
 
-    $('#future-observer-customapi-antiroute').off('change').on('change', function () {
+    $(document).off('change.foApiAntiRoute').on('change.foApiAntiRoute', '#future-observer-customapi-antiroute', function () {
         const settings = getSettings();
         settings.customApi.antiRouteHeader = $(this).is(':checked');
         saveSettings();
     });
 
-    $('#future-observer-customapi-effort').off('change').on('change', function () {
+    $(document).off('change.foApiEffort').on('change.foApiEffort', '#future-observer-customapi-effort', function () {
         const settings = getSettings();
         const v = String($(this).val());
         settings.customApi.effortLevel = ['0.25', '0.45', '0.75'].includes(v) ? v : '0.75';
         saveSettings();
+        updateConsoleStatusPill();
     });
 
-    $('#future-observer-customapi-headpad').off('change').on('change', function () {
+    $(document).off('change.foApiHeadPad').on('change.foApiHeadPad', '#future-observer-customapi-headpad', function () {
         const settings = getSettings();
         settings.customApi.headPadding = $(this).is(':checked');
         saveSettings();
     });
 
-    $('#future-observer-customapi-userpad').off('change').on('change', function () {
+    $(document).off('change.foApiUserPad').on('change.foApiUserPad', '#future-observer-customapi-userpad', function () {
         const settings = getSettings();
         settings.customApi.userPadding = $(this).is(':checked');
         saveSettings();
@@ -3807,97 +3949,289 @@ async function loadSettingsUI() {
 
 // ==================== 悬浮球 + 弹窗 ====================
 
+const foSwitch = (label, inputHtml, hint = '') => `
+    <div class="fo-switch-row">
+        <div class="fo-switch-info">
+            <div class="fo-switch-label">${label}</div>
+            ${hint ? `<div class="fo-switch-hint">${hint}</div>` : ''}
+        </div>
+        <label class="fo-switch">${inputHtml}<span class="fo-switch-track"></span><span class="fo-switch-thumb"></span></label>
+    </div>`;
+
+function switchConsoleTab(tabId) {
+    const valid = ['feed', 'play', 'api', 'look'].includes(tabId) ? tabId : 'feed';
+    $('.fo-tab-btn').each(function () {
+        $(this).toggleClass('is-active', $(this).attr('data-fo-tab') === valid);
+    });
+    $('.fo-tab-pane').each(function () {
+        $(this).toggleClass('is-active', $(this).attr('data-fo-pane') === valid);
+    });
+}
+
+function updateConsoleStatusPill() {
+    const $pill = $('#future-observer-status-pill');
+    if (!$pill.length) return;
+    const s = getSettings();
+    const parts = [];
+    if (s.customApi?.enabled) {
+        const m = String(s.customApi.model || '未选模型').replace(/^pg-gemini-/, '');
+        parts.push(m);
+    } else {
+        parts.push('主连接');
+    }
+    if (s.dbSummaryEnabled !== false) parts.push('纪要开');
+    if (s.forumMode === 'forum') parts.push('多帖');
+    $pill.text(parts.join(' · '));
+}
+
+function openConsolePopup(tabId = 'feed') {
+    const popup = $('#future-observer-popup');
+    if (!popup.length) return;
+    syncControlsFromSettings();
+    switchConsoleTab(tabId);
+    const settings = getSettings();
+    popup.show();
+    if (typeof settings.popupX === 'number' && typeof settings.popupY === 'number') {
+        popup.css({ left: settings.popupX + 'px', top: settings.popupY + 'px' });
+        clampPopupIntoView(popup);
+    } else {
+        positionPopupNearFab();
+    }
+}
+
 function buildFloatingUI() {
     if ($('#future-observer-fab').length) return;
 
     const fab = $(
-        '<div id="future-observer-fab" class="future-observer-fab" title="观察者论坛（单击展开，拖动挪位置，双击复位面板）">🔭</div>',
+        '<div id="future-observer-fab" class="future-observer-fab" title="观察者论坛（单击展开控制台，拖动挪位置，双击复位）"><span class="fo-fab-glyph">🔭</span></div>',
     );
 
     const popup = $(`
-        <div id="future-observer-popup" class="future-observer-popup" style="display:none;">
+        <div id="future-observer-popup" class="future-observer-popup fo-console" style="display:none;">
             <div class="future-observer-popup-header">
-                <span class="future-observer-popup-title"><i class="future-observer-dot"></i>观察者论坛</span>
+                <div class="fo-header-left">
+                    <span class="future-observer-popup-title"><i class="future-observer-dot"></i>观察者论坛</span>
+                    <span id="future-observer-status-pill" class="fo-status-pill">就绪</span>
+                </div>
                 <div class="future-observer-popup-header-actions">
                     <span id="future-observer-popup-resize" class="future-observer-popup-icon-btn" title="放大">⤢</span>
                     <span id="future-observer-popup-close" class="future-observer-popup-icon-btn" title="关闭">✕</span>
                 </div>
             </div>
-            <div class="future-observer-quickrow">
-                <select class="future-observer-perspective-select"></select>
-                <button type="button" id="future-observer-options-toggle" class="future-observer-options-toggle" title="更多选项">⚙</button>
+
+            <div class="fo-tabs" role="tablist">
+                <button type="button" class="fo-tab-btn is-active" data-fo-tab="feed">🔭 观测台</button>
+                <button type="button" class="fo-tab-btn" data-fo-tab="play">🎛️ 玩法与读取</button>
+                <button type="button" class="fo-tab-btn" data-fo-tab="api">🔌 API与防路由</button>
+                <button type="button" class="fo-tab-btn" data-fo-tab="look">🎨 外观与诊断</button>
             </div>
-            <div id="future-observer-chips" class="future-observer-chips"></div>
-            <div id="future-observer-optionspanel" class="future-observer-optionspanel" style="display:none;">
-                <div id="future-observer-fandom-work-wrap" class="future-observer-fandom-work-wrap" style="display:none;">
-                    <div class="future-observer-fandom-inputrow">
-                        <input type="text" id="future-observer-fandom-work" class="future-observer-fandom-input" placeholder="作品名：留空=AI自由选择，或填“火影忍者”">
-                        <span id="future-observer-fandom-history-arrow" class="future-observer-popup-icon-btn" title="之前填过的作品">▾</span>
+
+            <!-- Tab 1: 观测台 -->
+            <div class="fo-tab-pane is-active" data-fo-pane="feed">
+                <div class="future-observer-quickrow">
+                    <select class="future-observer-perspective-select"></select>
+                    <div class="future-observer-history-nav fo-inline-nav">
+                        <button type="button" class="future-observer-history-prev menu_button" title="上一条">◀</button>
+                        <span class="future-observer-history-index">暂无历史</span>
+                        <button type="button" class="future-observer-history-next menu_button" title="下一条">▶</button>
                     </div>
-                    <div id="future-observer-fandom-history-list" class="future-observer-fandom-history-list" style="display:none;"></div>
                 </div>
-                <label class="future-observer-popup-checkbox" style="display:none;"><input type="checkbox" id="future-observer-fandom-sameworld"> 剧情本身就发生在这部作品的世界里（穿越/同人卡）</label>
-                <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-plan-toggle"> 先构思再写（更充实，更慢）</label>
-                <div class="future-observer-popup-selectrow">
-                    <span>主题</span>
-                    <select class="future-observer-theme-select">
-                        <option value="aurora">极光（随时间方向变色）</option>
+                <div id="future-observer-chips" class="future-observer-chips"></div>
+                <div class="future-observer-result future-observer-popup-result">点击下方“生成评论区”开始观测。</div>
+                <div class="future-observer-topicrow">
+                    <div class="future-observer-topicinput-wrap">
+                        <input type="text" class="future-observer-topic-input" maxlength="200" placeholder="💬 讨论话题（留空=自然围观剧情；填了就围绕话题引战）">
+                        <span id="future-observer-topic-history-arrow" class="future-observer-popup-icon-btn" title="最近用过的话题">▾</span>
+                    </div>
+                    <div id="future-observer-topic-history-list" class="future-observer-fandom-history-list" style="display:none;"></div>
+                </div>
+                <div class="future-observer-popup-footer">
+                    <button type="button" class="menu_button future-observer-generate-btn">🔭 生成评论区</button>
+                    <button type="button" class="menu_button future-observer-cancel-btn" style="display:none;" title="停止生成，保留已经写好的部分">⏹ 停止</button>
+                </div>
+            </div>
+
+            <!-- Tab 2: 玩法与读取 -->
+            <div class="fo-tab-pane fo-scroll-pane" data-fo-pane="play">
+                <div class="fo-card" id="future-observer-fandom-card">
+                    <div class="fo-card-head">🎭 同人与出场角色锁定</div>
+                    <div id="future-observer-fandom-work-wrap" class="future-observer-fandom-work-wrap">
+                        <div class="fo-field-label">指定作品（留空=自由混搭）</div>
+                        <div class="future-observer-fandom-inputrow">
+                            <input type="text" id="future-observer-fandom-work" class="future-observer-fandom-input" placeholder="如：魔法少女的魔女审判 / 咒术回战 / 赛博朋克">
+                            <span id="future-observer-fandom-history-arrow" class="future-observer-popup-icon-btn" title="之前填过的作品">▾</span>
+                        </div>
+                        <div id="future-observer-fandom-history-list" class="future-observer-fandom-history-list" style="display:none;"></div>
+                    </div>
+                    <div id="future-observer-fandom-cast-wrap" class="fo-field-block">
+                        <div class="fo-field-label">指定必须出场的角色（留空=AI自动挑人）</div>
+                        <input type="text" id="future-observer-fandom-cast" class="fo-input" placeholder="如：二阶堂希罗、樱羽艾玛（顿号或逗号分隔）">
+                    </div>
+                    ${foSwitch('同一世界观（穿越/同人卡）', '<input type="checkbox" id="future-observer-fandom-sameworld">', '剧情就发生在评论者自己的世界，不把常识当稀奇')}
+                    <div class="fo-card-actions">
+                        <button type="button" id="future-observer-reset-options" class="fo-mini-btn">↺ 重置同人选项</button>
+                    </div>
+                </div>
+
+                <div class="fo-card">
+                    <div class="fo-card-head">🧩 版式与互动玩法</div>
+                    <div class="fo-grid-2">
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">形式</div>
+                            <select class="future-observer-mode-select fo-select">
+                                <option value="thread">评论区（单帖）</option>
+                                <option value="forum">多帖论坛（首页）</option>
+                            </select>
+                        </div>
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">载体</div>
+                            <select class="future-observer-skin-select fo-select">
+                                <option value="forum">论坛楼层</option>
+                                <option value="news">新闻评论区</option>
+                                <option value="chat">群聊</option>
+                                <option value="danmaku">弹幕</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="fo-field-block">
+                        <div class="fo-field-label">内容量</div>
+                        <select class="future-observer-richness-select fo-select">
+                            <option value="brief">精简</option>
+                            <option value="normal">标准</option>
+                            <option value="rich">丰富</option>
+                            <option value="epic">长篇</option>
+                        </select>
+                    </div>
+                    ${foSwitch('先构思再写', '<input type="checkbox" class="future-observer-plan-toggle">', '抓戏眼+定人物滤镜后再输出，构思区自动隐藏')}
+                    ${foSwitch('热评置顶', '<input type="checkbox" class="future-observer-hot-toggle">', '生成赞数并将高赞楼层/热帖置顶')}
+                    ${foSwitch('互动投票条', '<input type="checkbox" class="future-observer-poll-toggle">', '附带可点击投票的剧情争议卡片')}
+                    ${foSwitch('随机论坛彩蛋（8%）', '<input type="checkbox" class="future-observer-egg-toggle">', '偶发管理员河蟹、掉马甲、置顶公告或世界错觉')}
+                    ${foSwitch('主角参与讨论', '<input type="checkbox" class="future-observer-protagonist-toggle">', '允许主角本人混在评论区里发言')}
+                    <input type="text" class="future-observer-protagonist-name fo-input" placeholder="主角名（留空=你的酒馆用户名）" style="display:none;margin-top:6px;">
+                </div>
+
+                <div class="fo-card">
+                    <div class="fo-card-head">📚 剧情读取与数据库纪要</div>
+                    <div class="fo-grid-2">
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">读取最近楼数</div>
+                            <input id="future-observer-count" class="fo-input" type="number" min="1" max="100">
+                        </div>
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">最多读取字符</div>
+                            <input id="future-observer-maxchars" class="fo-input" type="number" min="2000" max="100000" step="1000">
+                        </div>
+                    </div>
+                    ${foSwitch('只读取 AI 发言', '<input type="checkbox" id="future-observer-aionly-toggle">')}
+                    ${foSwitch('深度清洗非剧情标签', '<input type="checkbox" id="future-observer-stripoptions-toggle">', '自动剔除 draft / think / update / action / 注释及数据库召回块')}
+                    ${foSwitch('包含世界书设定', '<input type="checkbox" id="future-observer-worldinfo-toggle">')}
+                    ${foSwitch('读取数据库纪要（前情脉络）', '<input type="checkbox" id="future-observer-dbsummary-toggle">', '自动抓取 AutoCardUpdater 纪要表/总结表')}
+                    <div class="fo-field-block" style="margin-top:6px;">
+                        <div class="fo-field-label">数据库纪要字数上限</div>
+                        <input id="future-observer-dbsummary-maxchars" class="fo-input" type="number" min="500" max="20000" step="500">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tab 3: API 与防路由 -->
+            <div class="fo-tab-pane fo-scroll-pane" data-fo-pane="api">
+                <div class="fo-card">
+                    <div class="fo-card-head">🔌 自定义 API 通道</div>
+                    ${foSwitch('使用自定义 API（推荐）', '<input type="checkbox" id="future-observer-customapi-toggle">', '独立于酒馆主线连接，可单独跑 3.8f / 4h 等模型')}
+                    <div id="future-observer-customapi-fields" style="display:none;margin-top:8px;">
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">端点 URL</div>
+                            <input type="text" id="future-observer-customapi-endpoint" class="fo-input" placeholder="https://your-proxy.com/v1">
+                        </div>
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">API 密钥</div>
+                            <div class="fo-input-row">
+                                <input type="password" id="future-observer-customapi-key" class="fo-input" placeholder="sk-...">
+                                <button type="button" id="future-observer-key-eye" class="fo-mini-btn" title="显示/隐藏密钥">👁</button>
+                            </div>
+                        </div>
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">模型名称</div>
+                            <div class="fo-input-row">
+                                <input type="text" id="future-observer-customapi-model" class="fo-input" placeholder="手动填写或点右侧获取">
+                                <button type="button" id="future-observer-customapi-fetch-models" class="fo-mini-btn">🔄 获取</button>
+                            </div>
+                        </div>
+                        <div class="fo-field-block" id="future-observer-customapi-model-select-row" style="display:none;">
+                            <div class="fo-field-label">快速切换可选模型</div>
+                            <select id="future-observer-customapi-model-select" class="fo-select"></select>
+                        </div>
+                        <div class="fo-grid-2">
+                            <div class="fo-field-block">
+                                <div class="fo-field-label">最大输出 tokens（0=默认）</div>
+                                <input id="future-observer-maxtokens" class="fo-input" type="number" min="0" max="64000" step="500">
+                            </div>
+                            <div class="fo-field-block">
+                                <div class="fo-field-label">防路由思考强度</div>
+                                <select id="future-observer-customapi-effort" class="fo-select">
+                                    <option value="0.25">低（0.25 · 更快）</option>
+                                    <option value="0.45">中（0.45 · 均衡）</option>
+                                    <option value="0.75">高（0.75 · 深度）</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">附加请求参数（可选 JSON）</div>
+                            <textarea id="future-observer-customapi-extra" class="future-observer-customapi-extra fo-textarea" rows="2" placeholder='例如 {"temperature": 0.9}'></textarea>
+                        </div>
+                        <div class="fo-divider"></div>
+                        ${foSwitch('防路由增强', '<input type="checkbox" id="future-observer-customapi-antiroute">', '拆分 System/User，注入算力头、随机 Session-ID 与思考锚点')}
+                        ${foSwitch('头部中性台账填充（~1.2万字）', '<input type="checkbox" id="future-observer-customapi-headpad">', '上下文超过 2.5 万字时可关')}
+                        ${foSwitch('用户输入台账填充（~6000字）', '<input type="checkbox" id="future-observer-customapi-userpad">', '高峰期或长上下文建议关闭')}
+                        ${foSwitch('反截断（工具调用通道）', '<input type="checkbox" id="future-observer-customapi-antitruncate">', 'gcli 跑轻量/flash模型建议保持关闭，防止 0 字')}
+                    </div>
+                </div>
+
+                <div class="fo-card">
+                    <div class="fo-card-head">🔗 酒馆主连接回退选项</div>
+                    ${foSwitch('主连接使用“原始生成”', '<input type="checkbox" class="future-observer-mainraw-toggle">', '仅关闭自定义 API 时生效，跳过主线预设和历史')}
+                </div>
+            </div>
+
+            <!-- Tab 4: 外观与诊断 -->
+            <div class="fo-tab-pane fo-scroll-pane" data-fo-pane="look">
+                <div class="fo-card">
+                    <div class="fo-card-head">🎨 控制台主题皮肤</div>
+                    <select class="future-observer-theme-select" style="display:none;">
+                        <option value="aurora">极光</option>
                         <option value="terminal">复古终端</option>
                         <option value="blueprint">蓝图</option>
                         <option value="pop">波普漫画</option>
                         <option value="steam">蒸汽朋克</option>
                         <option value="ink">水墨</option>
                     </select>
+                    <div class="fo-theme-grid">
+                        <button type="button" class="fo-theme-card" data-fo-theme="aurora"><span class="fo-swatch" style="background:linear-gradient(135deg,#64acff,#b67cff)"></span><span>极光</span></button>
+                        <button type="button" class="fo-theme-card" data-fo-theme="terminal"><span class="fo-swatch" style="background:linear-gradient(135deg,#091a10,#32d778)"></span><span>复古终端</span></button>
+                        <button type="button" class="fo-theme-card" data-fo-theme="blueprint"><span class="fo-swatch" style="background:linear-gradient(135deg,#0f2a4a,#5cb3ff)"></span><span>蓝图</span></button>
+                        <button type="button" class="fo-theme-card" data-fo-theme="pop"><span class="fo-swatch" style="background:linear-gradient(135deg,#ff4d6d,#ffd166)"></span><span>波普漫画</span></button>
+                        <button type="button" class="fo-theme-card" data-fo-theme="steam"><span class="fo-swatch" style="background:linear-gradient(135deg,#2c1e14,#d49a52)"></span><span>蒸汽朋克</span></button>
+                        <button type="button" class="fo-theme-card" data-fo-theme="ink"><span class="fo-swatch" style="background:linear-gradient(135deg,#f4efe6,#b83b32)"></span><span>水墨</span></button>
+                    </div>
                 </div>
-                <div class="future-observer-popup-selectrow">
-                    <span>形式</span>
-                    <select class="future-observer-mode-select">
-                        <option value="thread">评论区（一个帖子）</option>
-                        <option value="forum">多帖论坛（帖子列表）</option>
-                    </select>
+
+                <div class="fo-card">
+                    <div class="fo-card-head">🩺 诊断与排错</div>
+                    ${foSwitch('开发者模式', '<input type="checkbox" class="future-observer-devmode-toggle">', '在结果底部展示完整诊断报告与 AI 原始输出')}
+                    <div class="fo-field-block" style="margin-top:8px;">
+                        <div class="fo-field-label">疑似“快速通道”速度阈值（token/秒，0=关闭）</div>
+                        <input id="future-observer-fasttok" class="fo-input" type="number" min="0" max="2000" step="10">
+                    </div>
+                    ${foSwitch('诊断报告附带提示词全文', '<input type="checkbox" id="future-observer-diag-fullprompt">', '含剧情原文，默认关闭')}
+                    <div class="fo-divider"></div>
+                    <div class="fo-field-label">最近 6 次诊断报告</div>
+                    <div class="fo-input-row" style="margin-bottom:6px;">
+                        <select id="future-observer-diag-select" class="fo-select"></select>
+                        <button type="button" id="future-observer-diag-copy" class="fo-mini-btn">📋 复制</button>
+                        <button type="button" id="future-observer-diag-clear" class="fo-mini-btn">清空</button>
+                    </div>
+                    <textarea id="future-observer-diag-text" class="future-observer-diag-text fo-textarea" readonly rows="7"></textarea>
                 </div>
-                <div class="future-observer-popup-selectrow">
-                    <span>载体</span>
-                    <select class="future-observer-skin-select">
-                        <option value="forum">论坛楼层</option>
-                        <option value="news">新闻评论区</option>
-                        <option value="chat">群聊</option>
-                        <option value="danmaku">弹幕</option>
-                    </select>
-                </div>
-                <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-hot-toggle"> 热评（标赞数，热门的置顶；仅论坛/新闻载体）</label>
-                <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-poll-toggle"> 投票条（附带可点击的互动投票卡片）</label>
-                <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-egg-toggle"> 随机论坛彩蛋（8% 稀有概率触发）</label>
-                <label class="future-observer-popup-checkbox"><input type="checkbox" class="future-observer-protagonist-toggle"> 主角参与讨论（不勾选则主角不会出现）</label>
-                <input type="text" class="future-observer-protagonist-name" placeholder="主角名（留空=你的用户名）" style="display:none;">
-                <label class="future-observer-popup-checkbox future-observer-mainraw-row"><input type="checkbox" class="future-observer-mainraw-toggle"> 走酒馆主连接时用“原始生成”（不带预设和聊天历史）</label>
-                <div class="future-observer-popup-selectrow">
-                    <span>内容量</span>
-                    <select class="future-observer-richness-select">
-                        <option value="brief">精简</option>
-                        <option value="normal">标准</option>
-                        <option value="rich">丰富</option>
-                        <option value="epic">长篇</option>
-                    </select>
-                    <button type="button" id="future-observer-reset-options" class="future-observer-reset-btn" title="把作品名/穿越世界清空复位">↺ 重置</button>
-                </div>
-            </div>
-            <div class="future-observer-history-nav">
-                <button type="button" class="future-observer-history-prev menu_button" title="上一条">◀</button>
-                <span class="future-observer-history-index">暂无历史</span>
-                <button type="button" class="future-observer-history-next menu_button" title="下一条">▶</button>
-            </div>
-            <div class="future-observer-result future-observer-popup-result">点击下方“生成评论区”查看。</div>
-            <div class="future-observer-topicrow">
-                <div class="future-observer-topicinput-wrap">
-                    <input type="text" class="future-observer-topic-input" maxlength="200" placeholder="💬 讨论话题（留空=讨论剧情）">
-                    <span id="future-observer-topic-history-arrow" class="future-observer-popup-icon-btn" title="最近用过的话题">▾</span>
-                </div>
-                <div id="future-observer-topic-history-list" class="future-observer-fandom-history-list" style="display:none;"></div>
-            </div>
-            <div class="future-observer-popup-footer">
-                <button type="button" class="menu_button future-observer-generate-btn">🔭 生成评论区</button>
-                <button type="button" class="menu_button future-observer-cancel-btn" style="display:none;" title="停止生成，保留已经写好的部分">⏹ 停止</button>
             </div>
         </div>
     `);
@@ -3915,20 +4249,16 @@ function buildFloatingUI() {
         popup.hide();
     });
 
+    $(document).off('keydown.futureObserverEsc').on('keydown.futureObserverEsc', (e) => {
+        if (e.key === 'Escape' && popup.is(':visible')) popup.hide();
+    });
+
     $(document).off('click.futureObserverPopupResize').on('click.futureObserverPopupResize', '#future-observer-popup-resize', () => {
         const settings = getSettings();
         settings.popupExpanded = !settings.popupExpanded;
         saveSettings();
         applyPopupExpandState();
     });
-
-    // 点击悬浮球/弹窗以外的地方，自动收起弹窗
-    $(document).off('mousedown.futureObserverOutside touchstart.futureObserverOutside')
-        .on('mousedown.futureObserverOutside touchstart.futureObserverOutside', function (e) {
-            if (!popup.is(':visible')) return;
-            if ($(e.target).closest('#future-observer-popup, #future-observer-fab').length) return;
-            popup.hide();
-        });
 
     $(window).off('resize.futureObserver').on('resize.futureObserver', () => {
         if (popup.is(':visible')) clampPopupIntoView(popup);
@@ -3997,6 +4327,7 @@ function renderOptionChips() {
         chips.push(work ? `《${work}》` : '作品随机');
         if (settings.fandomSameWorld) chips.push('同一世界');
     }
+    if (String(settings.fandomCast || '').trim()) chips.push(`锁定角色`);
     const forumModeChip = settings.forumMode === 'forum';
     if (forumModeChip) chips.push('多帖论坛');
     if (!forumModeChip && settings.skin && settings.skin !== 'forum') {
@@ -4058,7 +4389,7 @@ function togglePopup() {
         return;
     }
     syncControlsFromSettings();
-    setOptionsOpen(false); // 每次打开弹窗，选项默认折叠
+    updateConsoleStatusPill();
     const settings = getSettings();
     // 先显示再定位，这样才能测量到真实尺寸（display:none 的元素测量不到宽高）
     popup.show();
