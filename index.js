@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     stripOptions: true, // 读取聊天时，自动删掉每楼末尾的 <action>…</action> 选项区（预设生成的待选项，不是已发生的剧情）
     maxChars: 14000,
     richness: 'rich', // 内容量：'brief' | 'normal' | 'rich' | 'epic'
+    vibeMode: 'auto', // 社区氛围：'auto' 自动随剧情与人设 | 'warm' 暖心友善 | 'fun' 轻松乐子 | 'debate' 争议对线
     planFirst: true, // 先构思再写正文（更充实，更耗时；构思部分会被自动删掉）
     forumMode: 'thread', // 形式：'thread' 评论区（一个帖子）| 'forum' 多帖论坛（帖子列表，点进去看回复）
     skin: 'forum', // 载体：'forum' | 'news' | 'chat' | 'danmaku'
@@ -199,9 +200,10 @@ function buildFandomIdentityText(work, isSameWorld, cast = '') {
         : '';
 
     const base = `每个评论者都是来自其他虚构作品的角色本人。${scope}${castReq}
-【强人设还原——严禁把角色写成“套皮贴吧老哥”】
-- 认知滤镜与盲区：每个角色必须用自己原作的世界观、价值观、执念或心理阴影去理解（甚至曲解）眼前这段剧情。例如：习惯弱肉强食的角色会嗤笑主角心软，经历过背叛的角色会对善意举动极度警惕，不懂现代网络梗的角色就真的看不懂别人在刷什么。
-- 去贴吧化语感：严禁靠“满嘴网络热词 + 句尾硬塞一句口头禅”来装像。寡言冷淡的角色就惜字如金只发几个字；高傲或懒散的角色不会像热心课代表一样给人长篇科普；脾气冲的角色直接开喷。不要主动套用“我来给你寄武器/跨界帮忙”这类烂大街套路。
+【强人设还原——人设底线高于一切，善恶各归其位】
+- 绝不强行黑化或洗白：严禁为了凑“观点对立”或“制造争吵”，强行让原作里善良、温和、正直的角色说出恶毒、刻薄、阴暗揣测的话（例如面对温情桥段硬骂人家“作秀”）。相反，如果出场角色本身就是反派、愉悦犯、傲慢强者或极端利己主义者，他们发出嘲讽、冷漠或恶劣言论完全符合本色，应如实保留，绝不强行洗成老好人；此时善良角色自然地反驳或怒斥他们，才是真实带感的冲突。
+- 认知滤镜与差异：不同角色的区分来自他们各自原作的经历、价值观与关注点，而不是硬分“好人vs杠精”。即使大家态度一致（例如都觉得某件事很暖心），不同角色的反应也各有千秋：有人容易共情红眼眶，有人操心现实细节，有人想起自家往事，有人嘴笨只会干巴巴夸一句，有人不懂网络梗一脸懵。
+- 去贴吧化语感：严禁靠“满嘴网络热词 + 句尾硬塞一句口头禅”来装像。寡言冷淡的角色就惜字如金只发几个字；高傲或懒散的角色不会像热心课代表一样给人长篇科普。不要主动套用“我来给你寄武器/跨界帮忙”这类烂大街套路。
 - 网名格式（仅同人模式）：网名贴合角色性格或身份，必须在网名后用全角括号标注真名，例如：
 <c n="1" by="疾风影帝（漩涡鸣人）">这招用得也太糙了吧……</c>
 <c n="3" by="考古笔记（妮可·罗宾）">这种反应，倒像是被人抹去过记忆呢。</c>`;
@@ -407,16 +409,40 @@ const RICHNESS_OPTIONS = [
 // 构思越深，后面的正文越舍得展开（实测构思三千多字时，正文能写到六千字），所以最低字数设得比较高
 const PLAN_MIN_CHARS = { brief: 300, normal: 500, rich: 800, epic: 1200 };
 
-// v0.23.0：动态社区生态主基调——每轮只随机抽 1 种，彻底打破“每轮必有一考据一杠精一护短”的打卡八股
-const FORUM_VIBES = [
-    { name: '乐子人拱火歪楼', desc: '大家根本没把正经主线当回事，全员抓着某个离谱的细节、尴尬的停顿或没情商的台词疯狂起哄玩梗，越聊越歪，最后甚至吵到完全不相干的事上去了。' },
-    { name: '两派立场撕破脸', desc: '针对剧情里某个极具争议的选择或人物态度，论坛迅速分裂成水火不容的两派，楼中楼连续 3～5 层高强度对线互喷，中间有人想端水结果被两边一起骂。' },
-    { name: '抓细节过度脑补', desc: '有人从一句不起眼的台词、一件小物件或一个反常的眼神里嗅出了阴谋论，引发一堆人顺着脑补越传越邪乎，也有实在人跳出来泼冷水拆台。' },
-    { name: '信息差鸡同鸭讲', desc: '好几拨人压根没看全前情或理解错了重点，各说各话、答非所问，吵了半天发现根本不在聊同一件事，懂行的人在下面急得直拍大腿。' },
-    { name: '深夜走心破防现场', desc: '这波剧情戳中了不少人的痛点或共鸣，前排还在调侃，后面画风一转开始有人真情实感地共情、破防、甚至分享起自己/身边类似的憋屈经历。' },
-    { name: '火药桶一点就着', desc: '开局气氛就带着火药味，有人护短护得离谱、有人阴阳怪气精准踩雷，几句话没说拢就直接升级成针对个人品行的混战，吃瓜群众在旁边疯狂递瓜。' },
-    { name: '反差名场面刷屏', desc: '某个角色这回合的表现实在太有反差感（或太抽象），大伙情绪上头，前排全是三五个字的纯情绪短评与复读，后面才慢慢有人缓过神来认真复盘。' },
+// v0.23.1：社区氛围模式——默认随剧情温度与人物本色自然生长，不强行塞入恶意或撕逼
+const VIBE_MODE_OPTIONS = [
+    { value: 'auto', label: '自动随剧情与人设（推荐）' },
+    { value: 'warm', label: '暖心友善（共情/唠嗑为主）' },
+    { value: 'fun', label: '轻松乐子（吐槽/玩梗/歪楼）' },
+    { value: 'debate', label: '争议对线（观点交锋/吵架）' },
 ];
+
+const VIBE_POOLS = {
+    warm: [
+        { name: '暖心共鸣唠嗑', desc: '整体氛围真诚友善。大家顺着剧情里的温情或真实细节走心共情、互相宽慰、聊聊各自的经历或操心现实小事；若出场角色里本来就有傲娇或反派，仍保留其自身性格不强行洗白。' },
+        { name: '日常闲聊围观', desc: '像熟人或普通网友在茶余饭后随口闲聊，关注点落在生活细节、饭菜、习惯、人情味上，轻松自然，不无端抬杠找茬。' },
+    ],
+    fun: [
+        { name: '轻松玩梗歪楼', desc: '大家被某个好笑的瞬间、反差感或小细节戳中笑点，顺着开玩笑、接梗、越聊越歪，氛围轻快有网感（但不靠恶毒人身攻击制造笑点）。' },
+        { name: '信息差鸡同鸭讲', desc: '有人没看全前情、有人注意力全跑偏到无关小物件上，各聊各的闹出不少乌龙和笑料，懂行的人在楼下无奈纠正。' },
+        { name: '反差名场面刷屏', desc: '某个角色这回合的表现特别有反差感或出人意料，前排全是三五个字的纯情绪短评与复读，后面才慢慢有人缓过神来细聊。' },
+    ],
+    debate: [
+        { name: '立场分歧交锋', desc: '围绕剧情里确实存在争议的选择、代价或观念冲突展开多方辩论，楼中楼出现连续 3～5 层的你来我往（所有争论必须符合各自人设与常识，不硬造离谱黑点）。' },
+        { name: '细节脑补与拆台', desc: '有人从一句台词或一个小动作里展开大胆推测，引来不少人顺着联想，也有务实派跳出来逐条泼冷水拆台。' },
+    ],
+};
+
+function pickForumVibe(vibeMode) {
+    if (vibeMode && VIBE_POOLS[vibeMode]) {
+        const pool = VIBE_POOLS[vibeMode];
+        return pool[Math.floor(Math.random() * pool.length)];
+    }
+    return {
+        name: '自然随剧情与人设',
+        desc: '完全顺应本段剧情本身的情感温度与出场角色的真实性格：温情日常就自然暖心、唠嗑、心疼或操心细节；好笑或离谱的桥段就自然吐槽、玩梗、歪楼；只有当剧情本身存在争议，或出场角色中确实包含反派/毒舌/观念对立者时，才自然擦出争吵火花。严禁为了“制造冲突”而强行扭曲善良角色去恶毒找茬。',
+    };
+}
 
 // 每档的"长短评分布"：short/mid/long 三种长度各自的字数范围，mix 是三者的占比
 const LENGTH_TIERS = {
@@ -906,22 +932,22 @@ function buildPollFormatBlock(isForum, pollOn) {
     return `\n- 【互动投票条】${where}，格式固定为单行自闭合标签：\n  <poll q="投票问题" a="选项一:64" b="选项二:29" c="选项三:7"/>\n  （2～4 个选项，属性名依次用 a、b、c、d，每个属性值写成“选项文字:初始票数”，票数为纯整数；问题和选项要紧扣本段剧情争议点，好玩、有梗、让人想投票；属性值里不要出现英文双引号和 < > 符号。）`;
 }
 
-// v0.23.0 轻量构思模板：不再强制逐楼提纲和打卡核对，只抓“戏眼 + 人物滤镜 + 火药桶”
+// v0.23.1 轻量构思模板：人设与剧情温度优先，抓戏眼 + 真实反应 + 自然互动
 function buildPlanSections(o) {
     const heads = [];
     heads.push(o.topic
-        ? ['【戏眼抓取】', '围绕话题，挑出剧情里最能引爆争论、让人想笑或血压飙升的 2～4 个具体细节/台词/反差。']
-        : ['【戏眼抓取】', '不必面面俱到点评全篇！只挑 2～4 个最容易让人发笑、破防、吵起来或过度脑补的“戏眼”（一句逆天台词、一个尴尬动作、一处小道具或前后反差）。']);
+        ? ['【戏眼抓取】', '围绕话题，挑出剧情里最值得聊、最让人感触或最有争议的 2～4 个具体细节/台词/反差。']
+        : ['【戏眼抓取】', '不必面面俱到点评全篇！先判断本段剧情的基调（温情/日常/搞笑/紧张/争议），挑出 2～4 个最抓人的具体细节（一句台词、一个小动作、一件物品或人物反差）。']);
     if (o.selves) {
-        heads.push(['【出场角色名册】', '只列剧情片段里真正出场的角色，每人一行：名字｜此刻最真实的情绪/私心/嘴硬点｜说话语感。严禁出现剧情里没有的人；人少没关系，可以互相连环追着怼。']);
+        heads.push(['【出场角色名册】', '只列剧情片段里真正出场的角色，每人一行：名字｜此刻最真实的情绪与关注点｜说话语感。严禁出现剧情里没有的人；人少没关系，可以互相连环接话。']);
     } else if (o.fandom) {
-        heads.push(['【人物与滤镜】', `${o.personaMin}～${o.personaMax} 位，每位一行：网名（真名）｜会用怎样的原作认知滤镜/价值观/阴影来曲解或评价眼前戏眼｜真实语感（禁贴吧化套话，该少话就少话）｜与其他角色的关系火花。`]);
+        heads.push(['【人物与滤镜】', `${o.personaMin}～${o.personaMax} 位，每位一行：网名（真名）｜性格底色（善/中立/恶）｜顺着自身原作经历与价值观会怎么看待眼前细节（善良角色绝不强行刻薄，纯恶/毒舌角色照实保留本色）｜真实语感。`]);
     } else {
-        heads.push(['【人物与滤镜】', `${o.personaMin}～${o.personaMax} 位，每位一行：网名｜背景与偏见｜此刻最上头的点｜说话习惯（避免千篇一律）。${o.isForum ? '同一人可在不同帖子里反复出没，保持人设一致。' : ''}`]);
+        heads.push(['【人物与滤镜】', `${o.personaMin}～${o.personaMax} 位，每位一行：网名｜背景与性格底色｜最在意的细节｜说话习惯（避免千篇一律）。${o.isForum ? '同一人可在不同帖子里反复出没，保持人设一致。' : ''}`]);
     }
     heads.push(o.isForum
-        ? ['【火药桶与帖子灵感】', '构想每个帖子自然长出来的切入点（允许多个帖子扎堆吐槽同一个名场面，也允许水帖歪楼），并安排 1～2 条会失控升级的楼中楼互怼线。写正文时顺着前面刚写出的回复自然接茬，不必死背提纲。']
-        : ['【火药桶与歪楼线】', `构想 1～2 条会失控升级的争论线（连续 3～5 条${o.noReplies ? '弹幕接龙' : '楼中楼互怼'}）以及 1 个意想不到的歪楼点。写正文时顺着上一楼刚说的话实时接茬，不要写成一个个孤立的读后感。`]);
+        ? ['【互动与帖子灵感】', '构想每个帖子自然长出来的切入点，并安排 1～2 处连续 3～5 层的楼中楼互动（可以是闲聊接梗、互相补充，也可以是观念不同或反派挑衅引发的自然交锋）。写正文时顺着前面刚写出的回复实时接茬，不必死背提纲。']
+        : ['【互动与歪楼线】', `构想 1～2 处连续 3～5 条的${o.noReplies ? '弹幕接龙' : '楼中楼来回互动'}（顺着剧情温度决定是暖心唠嗑、歪楼玩梗，还是观念分歧/反派挑衅引发的争执）。写正文时顺着上一楼刚说的话实时接茬，不要写成一个个孤立的读后感。`]);
     return heads;
 }
 
@@ -984,7 +1010,7 @@ async function buildPrompt(story) {
     const protagonist = getProtagonistName();
     const hotOn = isForum ? !!settings.hotComments : (!!settings.hotComments && skin.hotAllowed);
     const [personaMin, personaMax] = spec.personas;
-    const vibe = FORUM_VIBES[Math.floor(Math.random() * FORUM_VIBES.length)];
+    const vibe = pickForumVibe(settings.vibeMode);
     const useVoiceStyles = !fandom && !selves;
     const voices = useVoiceStyles ? pickRandom(VOICE_STYLES, 4) : [];
     const planMin = PLAN_MIN_CHARS[settings.richness] || PLAN_MIN_CHARS.rich;
@@ -1055,7 +1081,7 @@ async function buildPrompt(story) {
         const postCount = randInt(f.posts[0], f.posts[1]);
         formatBlock = buildForumFormatBlock(hotOn) + buildPollFormatBlock(true, pollOn);
         quantityBlock = `【数量与自然节奏】
-- 生成 ${postCount} 个帖子。冷热要自然拉开：1～2 个最容易吵起来或最好笑的做成热帖（回复 ${f.comments[0] + 2}～${f.comments[1] + 2} 条，里面要有连续 3～5 层的高强度楼中楼互怼），其余普通帖 2～5 条回复，也可以夹 1 个没人理的冷帖（0～2 条回复）。
+- 生成 ${postCount} 个帖子。冷热要自然拉开：1～2 个最抓人的做成热帖（回复 ${f.comments[0] + 2}～${f.comments[1] + 2} 条，里面要有连续 3～5 层的楼中楼来回互动），其余普通帖 2～5 条回复，也可以夹 1 个没人理的冷帖（0～2 条回复）。
 - 帖型完全自由生长，彻底抛弃固定的“事件/考据/吐槽/预测/复盘”配额表。楼主正文和回复长短全凭情绪决定：有的楼主就发两句话带个问号甩出来，有的情绪上头洋洋洒洒写一大段。`;
         reminder = '（格式提醒：全部内容必须用 <post>…</post> 包住每个帖子，帖子里用 <title>、<body> 和 <c>…</c> 标签，不要改成别的写法，不要写到中途换成“网名：内容”这样的格式。）';
         closing = '【观察者论坛】';
@@ -1107,7 +1133,7 @@ ${intro}
 1. 这不是主线续写，不得继续当前剧情。
 2. 这${isForum ? '个论坛' : '些评论'}不会被当前任何角色看到，不得改变当前世界状态。
 3. 不得把${who}中的推测当成事实，也不得凭空补充关键剧情${isForum ? '；传闻、八卦必须明确标出是传闻' : ''}。
-4. 可以出现误解、争论、玩梗、偏心、不同立场；不要全员理中客，也不要所有人同一种看法。
+4. 发言者的关注点、性格和表达方式要有明显差异（可以共情、玩梗、跑偏、误解或争论），但绝不为凑“对立”而强行扭曲角色本性——善良角色保持善良，纯恶或毒舌角色照样保留其刻薄与锋芒。
 5. ${rule5}
 6. ${rule6}
 7. 不要出现"作为AI""提示词""主线"等元话语。
@@ -1117,14 +1143,14 @@ ${IMMERSION_BLOCK}${topicBlock}${castBlock}
 
 ${quantityBlock}
 
-【本轮社区氛围主基调——让整个社区呈现出这一种鲜明生态，而非大杂烩】
+【本轮社区氛围指引】
 ▶ ${vibe.name}：${vibe.desc}
 
 【活人感与反八股红线——像真的活人社区，不像 AI 写的读后感】
-${isForum ? '- 帖子标题要像活人随手打出来的（情绪化、标题党、吐槽、半截话都行），严禁“关于……的讨论/分析/复盘”这种论文式标题。\n' : ''}- 允许注意力极度不均衡：大家完全可以无视正经大事，全员盯着某个尴尬停顿、某句没情商的话或一件小物件狂刷；允许有人压根没看懂前情就瞎插嘴，然后被楼下骂醒。
+${isForum ? '- 帖子标题要像活人随手打出来的（随口吐槽、感叹、提问、半截话都行），严禁“关于……的讨论/分析/复盘”这种论文式标题。\n' : ''}- 允许注意力不均衡：大家不必把整段剧情从头点评到尾，可以集中聊某个戳人的小细节、某句台词或一件小物件，也可以有人随手插嘴聊偏。
 - 严禁论坛 AI 八股套话：禁止出现“楼上说得对，但是……”“有一说一”“从客观角度来看”“细思极恐”“这波操作直接封神”“前排吃瓜”“理性讨论”“课代表总结一下”“不得不说”“这或许就是……”等陈词滥调；严禁每条都走“先复述剧情→再表态→再升华”的三段式，少用排比对仗。
-${isForum ? '- 做出真实交互：热帖里要有双人或三人连续 3～5 条追着吵的楼中楼、答非所问、或者有人试图端水结果被两边一起骂。' : (skin.noReplies ? '- 弹幕要有真实刷屏感：有人带头起哄、有人复读、有人打问号、有人被带偏。' : '- 做出真实交互：安排 1～2 处连续 3～5 条高强度互怼的楼中楼，有人答非所问、有人翻旧账、有人端水被两边一起喷，打破“一人礼貌说一句”的假感。')}
-- 像真人打字：允许只发标点、半截话、口语停顿、打字不讲章法，但每一条都要带出具体细节或鲜明情绪。${protagonistBlock}
+${isForum ? '- 做出真实交互：热帖里要有双人或三人连续 3～5 条的楼中楼来回接话（暖心唠嗑、互相补充、接梗歪楼，或者当反派/杠精出言不逊时有人自然怼回去），打破“一人礼貌说一句”的假感。' : (skin.noReplies ? '- 弹幕要有真实刷屏感：有人带头感叹或起哄、有人复读、有人打问号、有人顺着接梗。' : '- 做出真实交互：安排 1～2 处连续 3～5 条的楼中楼来回接话（顺应剧情与人设，可以是互相共情唠嗑、接梗跑偏，也可以是观念冲突或反派挑衅引发的自然争论），打破“一人礼貌说一句”的假感。')}
+- 像真人打字：允许只发几个字、半截话、口语停顿、打字不讲章法，但每一条都要带出具体细节或真实情绪。${protagonistBlock}
 ${voiceSection}
 
 ${formatBlock}${egg.text}
@@ -1140,7 +1166,7 @@ ${tail}`;
 // 模型有没有输出"思考"字段、怎么结束的、构思写了多少、正文写了多少、实际字数和分配表差多少……
 // 表现好和表现差的时候各复制一份发出来对比，就能看出区别在哪。
 // 报告里不含API密钥；默认不含提示词全文和剧情原文（在设置里可以选择包含）。
-const PLUGIN_VERSION = '0.23.0';
+const PLUGIN_VERSION = '0.23.1';
 const DIAG_STORE_KEY = 'future_observer_diag_reports';
 const DIAG_MAX_REPORTS = 6;
 let lastPromptMeta = null; // buildPrompt 每次会把"这次随机抽到了什么"记在这里
@@ -3396,6 +3422,7 @@ function syncControlsFromSettings() {
     $('#future-observer-fasttok').val(Number(settings.fastTokPerSec) || 0);
 
     $('.future-observer-richness-select').val(RICHNESS_SPECS[settings.richness] ? settings.richness : 'rich');
+    $('.future-observer-vibe-select').val(VIBE_MODE_OPTIONS.some(o => o.value === settings.vibeMode) ? settings.vibeMode : 'auto');
     $('.future-observer-plan-toggle').prop('checked', settings.planFirst !== false);
     const forumModeOn = settings.forumMode === 'forum';
     $('.future-observer-mode-select').val(forumModeOn ? 'forum' : 'thread');
@@ -3552,6 +3579,14 @@ function bindSharedControls() {
     $(document).off('change.futureObserverRichness').on('change.futureObserverRichness', '.future-observer-richness-select', function () {
         const settings = getSettings();
         settings.richness = String($(this).val());
+        saveSettings();
+        syncControlsFromSettings();
+    });
+
+    $(document).off('change.futureObserverVibe').on('change.futureObserverVibe', '.future-observer-vibe-select', function () {
+        const settings = getSettings();
+        const v = String($(this).val());
+        settings.vibeMode = VIBE_MODE_OPTIONS.some(o => o.value === v) ? v : 'auto';
         saveSettings();
         syncControlsFromSettings();
     });
@@ -4093,14 +4128,25 @@ function buildFloatingUI() {
                             </select>
                         </div>
                     </div>
-                    <div class="fo-field-block">
-                        <div class="fo-field-label">内容量</div>
-                        <select class="future-observer-richness-select fo-select">
-                            <option value="brief">精简</option>
-                            <option value="normal">标准</option>
-                            <option value="rich">丰富</option>
-                            <option value="epic">长篇</option>
-                        </select>
+                    <div class="fo-grid-2">
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">内容量</div>
+                            <select class="future-observer-richness-select fo-select">
+                                <option value="brief">精简</option>
+                                <option value="normal">标准</option>
+                                <option value="rich">丰富</option>
+                                <option value="epic">长篇</option>
+                            </select>
+                        </div>
+                        <div class="fo-field-block">
+                            <div class="fo-field-label">社区氛围</div>
+                            <select class="future-observer-vibe-select fo-select">
+                                <option value="auto">自动随剧情与人设</option>
+                                <option value="warm">暖心友善</option>
+                                <option value="fun">轻松乐子</option>
+                                <option value="debate">争议对线</option>
+                            </select>
+                        </div>
                     </div>
                     ${foSwitch('先构思再写', '<input type="checkbox" class="future-observer-plan-toggle">', '抓戏眼+定人物滤镜后再输出，构思区自动隐藏')}
                     ${foSwitch('热评置顶', '<input type="checkbox" class="future-observer-hot-toggle">', '生成赞数并将高赞楼层/热帖置顶')}
@@ -4339,6 +4385,10 @@ function renderOptionChips() {
     if (settings.protagonistMode) chips.push('主角参与');
     const richLabel = (RICHNESS_OPTIONS.find(o => o.value === settings.richness) || RICHNESS_OPTIONS[2]).label;
     chips.push(`内容·${richLabel}`);
+    if (settings.vibeMode && settings.vibeMode !== 'auto') {
+        const vMap = { warm: '暖心', fun: '乐子', debate: '对线' };
+        if (vMap[settings.vibeMode]) chips.push(`氛围·${vMap[settings.vibeMode]}`);
+    }
     if (settings.planFirst !== false) chips.push('先构思');
     $chips.empty();
     for (const text of chips) {
